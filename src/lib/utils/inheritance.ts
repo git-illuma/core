@@ -1,5 +1,5 @@
 import { nodeInject } from "../api/injection";
-import type { MultiNodeToken, NodeToken } from "../api/token";
+import type { MultiNodeToken, NodeBase, NodeToken } from "../api/token";
 import { extractToken } from "../api/token-utils";
 import { NodeContainer } from "../container";
 import { LifecycleRef } from "../container/lifecycle";
@@ -10,15 +10,11 @@ import { Injector } from "./injector";
 
 type MaybeAsyncFactory<T> = () => T | Promise<T>;
 
-// TypeScript uses the first overload to contextually type import().then(...).
-// Inferring through Promise's methods leaks the multi token into then's unused
-// rejection branch. Give inference zero-argument signatures to match last,
-// while keeping the full Promise<T> constraint for checking the actual loader.
-type LoaderPromise<T> = Promise<T> & {
-  then(): unknown;
-  catch(): unknown;
-  finally?(): unknown;
-};
+// TypeScript uses the first overload to contextually type a loader, including
+// the unused rejection branch of .then() inside an async function. Keep T for
+// inline token construction, but let that branch fit a constructor or either
+// token kind. Real tokens have a boolean multi flag and match the overloads below.
+type LoaderContext<T> = NodeBase<T> & Ctor<T> & { readonly multi: never };
 
 interface iInjectionOptions {
   /**
@@ -87,7 +83,11 @@ export function injectGroupAsync(
  * @returns A function that returns a promise resolving to the injected instance(s)
  */
 export function injectAsync<T>(
-  fn: () => MultiNodeToken<T> | LoaderPromise<MultiNodeToken<T>>,
+  fn: () => MultiNodeToken<T> | Promise<LoaderContext<T>>,
+  opts?: iInjectionOptions,
+): () => Promise<T[]>;
+export function injectAsync<T>(
+  fn: MaybeAsyncFactory<MultiNodeToken<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T[]>;
 export function injectAsync<T>(

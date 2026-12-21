@@ -60,6 +60,56 @@ describe("injectAsync", () => {
     parent.destroy();
   });
 
+  it("infers lazy selections inside async loaders with conditional returns", async () => {
+    @NodeInjectable()
+    class Local {
+      save() {
+        return "local";
+      }
+    }
+
+    @NodeInjectable()
+    class Remote {
+      save() {
+        return "remote";
+      }
+    }
+
+    const single = new NodeToken<string>("single", { factory: () => "ok" });
+    const multi = new MultiNodeToken<number>("multi");
+    const load = () => Promise.resolve({ Local, Remote, single, multi });
+    const pick = (remote: boolean) =>
+      injectAsync(async () => {
+        if (remote) return load().then((m) => m.Remote);
+        return load().then((m) => m.Local);
+      });
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const getters = parent.produce(() => {
+      const local = pick(false);
+      const remote = pick(true);
+      const explicit = injectAsync<Local>(async () => load().then((m) => m.Local));
+      const one = injectAsync(async () => await load().then((m) => m.single));
+      const many = injectAsync(async () => load().then((m) => m.multi), {
+        config: [multi.withValue(1)],
+      });
+      local satisfies () => Promise<Local>;
+      explicit satisfies typeof local;
+      one satisfies () => Promise<string>;
+      many satisfies () => Promise<number[]>;
+      // @ts-expect-error An async loader must still match the requested type.
+      injectAsync<number>(async () => load().then((m) => m.single));
+      return { local, remote, explicit, one, many };
+    });
+
+    expect(await getters.local()).toBeInstanceOf(Local);
+    expect(await getters.remote()).toBeInstanceOf(Remote);
+    expect(await getters.explicit()).toBeInstanceOf(Local);
+    expect(await getters.one()).toBe("ok");
+    expect(await getters.many()).toEqual([1]);
+    parent.destroy();
+  });
+
   it("keeps contextual multi results and validates explicitly typed factories", async () => {
     const parent = new NodeContainer();
     parent.bootstrap();
