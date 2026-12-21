@@ -718,6 +718,24 @@ describe("async injection failure handling (#5 / #29)", () => {
     }
   });
 
+  it("shares one rejection if a reentrant loader destroys its parent synchronously", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    let observed: Promise<unknown> | undefined;
+    const load = injectGroupAsync(
+      () => {
+        observed = load();
+        parent.destroy();
+        return [];
+      },
+      { injector: parent.get(Injector) },
+    );
+    const first = load();
+    expect(observed).toBe(first);
+    await expect(first).rejects.toThrow(InjectionError);
+    expect(load).toThrow(InjectionError);
+  });
+
   it("rejects a reentrant subscriber on synchronous config failure and allows retry", async () => {
     const parent = new NodeContainer();
     parent.bootstrap();
@@ -758,6 +776,47 @@ describe("async injection failure handling (#5 / #29)", () => {
       expect(second.destroyed).toBe(false);
       expect(second).not.toBe(first);
       expect(second.get(Injector)).toBe(second);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it("binds the cache to the child even when middleware replaces LifecycleRef", async () => {
+    const parent = new NodeContainer();
+    const other = new NodeContainer();
+    parent.bootstrap();
+    other.bootstrap();
+    const load = injectGroupAsync(() => [], { injector: parent.get(Injector) });
+    const replacement = other.get(LifecycleRef);
+    parent.registerMiddleware((params, next) =>
+      params.token === LifecycleRef ? replacement : next(params),
+    );
+    try {
+      const pending = load();
+      const child = await pending;
+      expect(child.get(LifecycleRef)).toBe(replacement);
+      other.destroy();
+      expect(child.destroyed).toBe(false);
+      expect(load()).toBe(pending);
+    } finally {
+      parent.destroy();
+      if (!other.destroyed) other.destroy();
+    }
+  });
+
+  it("reads the injector once so the load and its lifetime have the same parent", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const injector = parent.get(Injector);
+    let reads = 0;
+    try {
+      const load = injectGroupAsync(() => [], {
+        get injector() {
+          return ++reads === 1 ? injector : undefined;
+        },
+      });
+      await load();
+      expect(reads).toBe(1);
     } finally {
       parent.destroy();
     }
@@ -933,6 +992,20 @@ describe("lifecycle callback leak (#16)", () => {
     }
     expect(refs.filter((ref) => ref.deref()).length).toBeLessThan(batchSize / 2);
   }
+
+  it("releases pending loads on parent teardown even if their factories never settle", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const loaders = Array.from({ length: batchSize }, () =>
+      injectGroupAsync(() => new Promise<never>(() => {}), {
+        injector: parent.get(Injector),
+      }),
+    );
+    const refs = loaders.map((load) => new WeakRef(load()));
+    parent.destroy();
+    await expectReleased(refs);
+    for (const load of loaders) expect(load).toThrow(InjectionError);
+  });
 
   it("does not retain a discarded loader through a live child's teardown", async () => {
     const parent = new NodeContainer();

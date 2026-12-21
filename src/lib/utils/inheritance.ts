@@ -1,8 +1,7 @@
 import { nodeInject } from "../api/injection";
 import type { MultiNodeToken, NodeToken } from "../api/token";
 import { extractToken } from "../api/token-utils";
-import { NodeContainer } from "../container";
-import { LifecycleRef } from "../container/lifecycle";
+import { type iDIContainer, NodeContainer } from "../container";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global/global";
 import type { Ctor, Provider, Token } from "../provider/types";
@@ -57,9 +56,9 @@ export function injectGroupAsync(
   fn: MaybeAsyncFactory<Provider[]>,
   opts?: iInjectionOptions,
 ): () => Promise<iInjector> {
-  return createSubContainerCache(opts, async (subContainer, attempt) => {
+  return createSubContainerCache(opts, async (subContainer) => {
     subContainer.provide(await fn());
-    bootstrapChild(subContainer, attempt);
+    subContainer.bootstrap();
     return subContainer.get(Injector);
   });
 }
@@ -92,10 +91,10 @@ export function injectAsync<T>(
   fn: MaybeAsyncFactory<Token<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T | T[]> {
-  return createSubContainerCache(opts, async (subContainer, attempt) => {
+  return createSubContainerCache(opts, async (subContainer) => {
     const token = await fn();
     subContainer.provide(token);
-    bootstrapChild(subContainer, attempt);
+    subContainer.bootstrap();
     return subContainer.get(extractToken(token) as any);
   });
 }
@@ -136,10 +135,10 @@ export function injectEntryAsync<T>(
   fn: MaybeAsyncFactory<iEntrypointConfig<Token<T>>>,
   opts?: iInjectionOptions,
 ): () => Promise<T | T[]> {
-  return createSubContainerCache(opts, async (subContainer, attempt) => {
+  return createSubContainerCache(opts, async (subContainer) => {
     const { entrypoint, providers } = await fn();
     subContainer.provide(providers);
-    bootstrapChild(subContainer, attempt);
+    subContainer.bootstrap();
     return subContainer.get(extractToken(entrypoint) as any);
   });
 }
@@ -151,32 +150,36 @@ interface iCachedLoad<T> {
   reject?: (error: unknown) => void;
 }
 
-function bootstrapChild<T>(child: NodeContainer, attempt: iCachedLoad<T> | null): void {
-  child.bootstrap();
-  if (!attempt) return;
-  // Capture only this attempt. The child can outlive the getter and its loader,
-  // and a retry may already own a new cache entry when this callback runs.
-  child.get(LifecycleRef).beforeDestroy(() => {
-    attempt.child = null;
-    attempt.pending = undefined;
-  });
+// Bind cleanup before any user code can suspend or destroy the child. Resolving
+// LifecycleRef through get() would let middleware redirect it to another scope.
+class AsyncChildContainer<T> extends NodeContainer {
+  constructor(parent: iDIContainer, attempt: iCachedLoad<T> | null) {
+    super({ parent });
+    if (!attempt) return;
+    attempt.child = this;
+    this._lifecycle.beforeDestroy(() => {
+      attempt.child = null;
+      // A synchronous subscriber still needs its placeholder until the
+      // outer call returns. That call won't cache a destroyed child's result.
+      if (!attempt.resolve) attempt.pending = undefined;
+    });
+  }
 }
 
 function createSubContainerCache<T>(
   opts: iInjectionOptions | undefined,
-  factoryFn: (subContainer: NodeContainer, attempt: iCachedLoad<T> | null) => Promise<T>,
+  factoryFn: (subContainer: NodeContainer) => Promise<T>,
 ): () => Promise<T> {
-  const injector = opts?.injector ?? nodeInject(Injector);
-  const { container: parent } = injector;
-  const lifecycle = opts?.injector
-    ? opts.injector.get(LifecycleRef)
-    : nodeInject(LifecycleRef);
+  const explicit = opts?.injector;
+  // During dependency scans the supplied injector can be a shape-shifter.
+  if (explicit?.destroyed === true) throw InjectionError.destroyed();
+  const { container: parent } = explicit ?? nodeInject(Injector);
   const withCache = opts?.withCache ?? true;
 
   let cache: iCachedLoad<T> | null = null;
 
   return () => {
-    if (lifecycle.destroyed) throw InjectionError.destroyed();
+    if (parent.destroyed) throw InjectionError.destroyed();
     // A consumer can destroy the child through its injector while the parent lives.
     if (cache && (!cache.child || cache.child.destroyed)) cache = null;
     if (cache) {
@@ -193,14 +196,14 @@ function createSubContainerCache<T>(
       return active.pending;
     }
 
-    const subContainer = new NodeContainer({ parent });
-    const attempt: iCachedLoad<T> | null = withCache ? { child: subContainer } : null;
+    const attempt: iCachedLoad<T> | null = withCache ? { child: null } : null;
+    const subContainer = new AsyncChildContainer(parent, attempt);
     cache = attempt;
     let pending: Promise<T>;
     try {
       const config = opts?.config;
       if (config) subContainer.provide(config);
-      pending = factoryFn(subContainer, attempt);
+      pending = factoryFn(subContainer);
     } catch (err) {
       if (cache === attempt) cache = null;
       attempt?.reject?.(err);
@@ -228,8 +231,9 @@ function createSubContainerCache<T>(
       attempt.resolve = undefined;
       attempt.reject = undefined;
     }
-    attempt.pending ??= pending;
-    return attempt.pending;
+    const shared = attempt.pending ?? pending;
+    attempt.pending = attempt.child ? shared : undefined;
+    return shared;
   };
 }
 
