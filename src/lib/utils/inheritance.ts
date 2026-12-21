@@ -57,9 +57,9 @@ export function injectGroupAsync(
   fn: MaybeAsyncFactory<Provider[]>,
   opts?: iInjectionOptions,
 ): () => Promise<iInjector> {
-  return createSubContainerCache(opts, async (subContainer) => {
+  return createSubContainerCache(opts, async (subContainer, attempt) => {
     subContainer.provide(await fn());
-    subContainer.bootstrap();
+    bootstrapChild(subContainer, attempt);
     return subContainer.get(Injector);
   });
 }
@@ -92,10 +92,10 @@ export function injectAsync<T>(
   fn: MaybeAsyncFactory<Token<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T | T[]> {
-  return createSubContainerCache(opts, async (subContainer) => {
+  return createSubContainerCache(opts, async (subContainer, attempt) => {
     const token = await fn();
     subContainer.provide(token);
-    subContainer.bootstrap();
+    bootstrapChild(subContainer, attempt);
     return subContainer.get(extractToken(token) as any);
   });
 }
@@ -136,24 +136,35 @@ export function injectEntryAsync<T>(
   fn: MaybeAsyncFactory<iEntrypointConfig<Token<T>>>,
   opts?: iInjectionOptions,
 ): () => Promise<T | T[]> {
-  return createSubContainerCache(opts, async (subContainer) => {
+  return createSubContainerCache(opts, async (subContainer, attempt) => {
     const { entrypoint, providers } = await fn();
     subContainer.provide(providers);
-    subContainer.bootstrap();
+    bootstrapChild(subContainer, attempt);
     return subContainer.get(extractToken(entrypoint) as any);
   });
 }
 
 interface iCachedLoad<T> {
-  child: NodeContainer;
+  child: NodeContainer | null;
   pending?: Promise<T>;
   resolve?: (result: Promise<T>) => void;
   reject?: (error: unknown) => void;
 }
 
+function bootstrapChild<T>(child: NodeContainer, attempt: iCachedLoad<T> | null): void {
+  child.bootstrap();
+  if (!attempt) return;
+  // Capture only this attempt. The child can outlive the getter and its loader,
+  // and a retry may already own a new cache entry when this callback runs.
+  child.get(LifecycleRef).beforeDestroy(() => {
+    attempt.child = null;
+    attempt.pending = undefined;
+  });
+}
+
 function createSubContainerCache<T>(
   opts: iInjectionOptions | undefined,
-  factoryFn: (subContainer: NodeContainer) => Promise<T>,
+  factoryFn: (subContainer: NodeContainer, attempt: iCachedLoad<T> | null) => Promise<T>,
 ): () => Promise<T> {
   const injector = opts?.injector ?? nodeInject(Injector);
   const { container: parent } = injector;
@@ -167,7 +178,7 @@ function createSubContainerCache<T>(
   return () => {
     if (lifecycle.destroyed) throw InjectionError.destroyed();
     // A consumer can destroy the child through its injector while the parent lives.
-    if (cache?.child.destroyed) cache = null;
+    if (cache && (!cache.child || cache.child.destroyed)) cache = null;
     if (cache) {
       const active = cache;
       if (active.pending) return active.pending;
@@ -189,7 +200,7 @@ function createSubContainerCache<T>(
     try {
       const config = opts?.config;
       if (config) subContainer.provide(config);
-      pending = factoryFn(subContainer);
+      pending = factoryFn(subContainer, attempt);
     } catch (err) {
       if (cache === attempt) cache = null;
       attempt?.reject?.(err);

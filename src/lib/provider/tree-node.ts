@@ -332,11 +332,11 @@ export class TreeNodeSingle<T = any> extends FactoryNode<ProtoNodeSingle<T>> {
     }
     this._inProgress = true;
 
-    // Materialize through this node's OWN middleware chain, never a cross-container
-    // consumer's, so a parent-provided instance isn't wrapped in a child's middleware.
-    const middlewares = this._home.middlewaresFor(root);
-
     try {
+      // The owner's middleware provider can itself throw. Keep discovery
+      // inside the guard so the next lazy lookup can retry.
+      const middlewares = this._home.middlewaresFor(root);
+
       for (let i = 0; i < this._depsList.length; i++) {
         this._depsList[i].instantiate(homePool, homeRoot);
       }
@@ -434,9 +434,9 @@ export class TreeNodeTransparent<T = any> extends FactoryNode<ProtoNodeTranspare
     }
     this._inProgress = true;
 
-    const middlewares = this._home.middlewaresFor(root);
-
     try {
+      const middlewares = this._home.middlewaresFor(root);
+
       for (let i = 0; i < this._transparentList.length; i++) {
         this._transparentList[i].instantiate(homePool, homeRoot);
       }

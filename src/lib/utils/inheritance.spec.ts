@@ -923,6 +923,67 @@ describe("async injection failure handling (#5 / #29)", () => {
 });
 
 describe("lifecycle callback leak (#16)", () => {
+  // A conservative GC can keep the last temporary on the stack. Test a batch
+  // of independent loaders so that one such reference can't look like a leak.
+  const batchSize = 16;
+  async function expectReleased(refs: WeakRef<object>[]) {
+    for (let i = 0; i < 3; i++) {
+      await Bun.sleep(1);
+      Bun.gc(true);
+    }
+    expect(refs.filter((ref) => ref.deref()).length).toBeLessThan(batchSize / 2);
+  }
+
+  it("does not retain a discarded loader through a live child's teardown", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    async function useOnce() {
+      const data = { providers: [] };
+      const ref = new WeakRef(data);
+      const load = injectGroupAsync(() => data.providers, {
+        injector: parent.get(Injector),
+      });
+      await load();
+      return ref;
+    }
+    try {
+      const refs = await Promise.all(Array.from({ length: batchSize }, useOnce));
+      await expectReleased(refs);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it.each(["child", "parent"])(
+    "releases a cached injector when its %s is destroyed",
+    async (owner) => {
+      const parent = new NodeContainer();
+      parent.bootstrap();
+      const loaders = Array.from({ length: batchSize }, () =>
+        injectGroupAsync(() => [], { injector: parent.get(Injector) }),
+      );
+      try {
+        const refs = await Promise.all(
+          loaders.map(async (load) => {
+            const injector = await load();
+            const ref = new WeakRef(injector.container);
+            if (owner === "child") injector.destroy();
+            return ref;
+          }),
+        );
+        if (owner === "parent") parent.destroy();
+        await expectReleased(refs);
+        // Keep the getters reachable without calling them during collection.
+        for (const load of loaders) {
+          if (owner === "parent") expect(load).toThrow(InjectionError);
+          else expect((await load()).destroyed).toBe(false);
+        }
+      } finally {
+        if (!parent.destroyed) parent.destroy();
+      }
+    },
+  );
+
   it("does not accumulate a beforeDestroy hook per produced instance using injectAsync", () => {
     const parent = new NodeContainer();
 
