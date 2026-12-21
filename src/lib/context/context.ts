@@ -1,6 +1,6 @@
 import { SHAPE_SHIFTER } from "../api/proxy";
 import type { InjectorFn } from "../api/types";
-import { LifecycleRef, LifecycleRefImpl } from "../container/lifecycle";
+import { LifecycleRef, ScanLifecycle } from "../container/lifecycle";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global/global";
 import type { iContextScanner } from "../plugins/context/types";
@@ -127,62 +127,33 @@ abstract class InjectionContextBase {
     // shape-shifter meant the documented `beforeDestroy` escape hatch silently
     // registered nothing, so even correct code could not undo it. Hand out a
     // scratch lifecycle instead; every other token stays a shape-shifter.
-    let scratch: LifecycleRefImpl | undefined;
-
-    const outerDepth = injectionContextState.stack.length;
+    let scratch: ScanLifecycle | undefined;
+    let finished = false;
     const scanInjector: InjectorFn = (token) => {
       if (token !== LifecycleRef) return SHAPE_SHIFTER;
-      scratch ??= new ScanLifecycle();
+      if (!scratch) {
+        scratch = new ScanLifecycle(runIsolated);
+        // A plugin can retain the injector past the end of the dry run.
+        if (finished) scratch.destroy();
+      }
       return scratch;
     };
-    InjectionContextBase.open(scanInjector);
-    const calls = InjectionContextBase._calls;
-
-    // close() must run on every path: a throwing context scanner would
-    // otherwise orphan the frame opened above and leave the context corrupted
-    // for every subsequent instantiation sharing this globalThis state.
+    const calls = new Set<iInjectionNode<any>>();
     try {
       try {
-        factory();
+        runIsolated(factory, scanInjector, calls);
       } catch {
         // No-op: dry-run, unresolved injections are expected here
-      } finally {
-        closeToDepth(outerDepth + 1);
       }
 
       for (const scanner of InjectionContextBase._scanners) {
-        // Commit a scanner's direct nodeInject calls only if it completes.
-        InjectionContextBase.open(scanInjector);
-        const direct = InjectionContextBase._calls;
-        // A plugin may call close() without a matching open(). Keep the
-        // factory and its callers off the stack visible to the plugin.
-        const suspended = injectionContextState.stack;
-        injectionContextState.stack = [];
-        try {
-          const scanned = scanner.scan(factory);
-          for (const node of scanned) direct.add(node);
-          for (const node of direct) calls.add(node);
-        } catch (err) {
-          // A misbehaving scanner must not break provide() or corrupt the
-          // shared context, but the error must not vanish silently.
-          reportScanError(
-            "[Illuma] A context scanner threw during dependency scan; its injections were skipped:",
-            err,
-          );
-        } finally {
-          // Discard any abandoned plugin frames and restore the factory.
-          injectionContextState.stack = suspended;
-          InjectionContextBase.close();
-        }
+        collectScannerCalls(scanner, factory, scanInjector, calls);
       }
 
       for (const call of calls) target.add(call);
     } finally {
-      closeToDepth(outerDepth);
-
-      // The instance this scan built is discarded the moment it ends, so its
-      // teardown has to run now: nothing will ever be able to run it later.
-      // Closed first, so a hook that injects sees the outer context restored.
+      finished = true;
+      // Teardown sees the restored caller and releases any scan-only resources.
       if (scratch) {
         try {
           scratch.destroy();
@@ -191,8 +162,6 @@ abstract class InjectionContextBase {
             "[Illuma] A teardown hook registered during a dependency scan threw:",
             err,
           );
-        } finally {
-          closeToDepth(outerDepth);
         }
       }
     }
@@ -219,18 +188,7 @@ abstract class InjectionContextBase {
    * @returns The instantiated value
    */
   public static instantiate<T>(factory: () => T, injector: InjectorFn): T {
-    const outerDepth = injectionContextState.stack.length;
-    InjectionContextBase.open(injector);
-    // Only scans and explicit open()/closeAndReport() consume the records.
-    // Keep the flag on the frame's set so even older bundles restore it when
-    // popping a nested context. Their addDep still sees a normal Set.
-    injectionContextState.calls[RUNTIME_FRAME] = true;
-
-    try {
-      return factory();
-    } finally {
-      closeToDepth(outerDepth);
-    }
+    return runIsolated(factory, injector, new Set());
   }
 
   /**
@@ -264,26 +222,67 @@ abstract class InjectionContextBase {
   }
 }
 
-function closeToDepth(depth: number): void {
-  while (injectionContextState.stack.length > depth) InjectionContextBase.close();
+// Save the actual frame. Matching stack depth alone can't detect a callback
+// that closes the caller's frame and opens another one in its place.
+function runIsolated<T>(
+  callback: () => T,
+  injector?: InjectorFn,
+  calls?: iInjectionContextFrame["calls"],
+): T {
+  const state = injectionContextState;
+  const { stack, contextOpen, injector: previous, calls: records } = state;
+  state.stack = [];
+  if (calls) {
+    state.contextOpen = true;
+    state.injector = injector ?? null;
+    state.calls = calls;
+  }
+  try {
+    return callback();
+  } finally {
+    state.stack = stack;
+    state.contextOpen = contextOpen;
+    state.injector = previous;
+    state.calls = records;
+  }
 }
 
-// A failed dry-run cleanup can leave an injection frame open. Restore the
-// caller before the next hook runs, even when both belong to the same scan.
-class ScanLifecycle extends LifecycleRefImpl {
-  protected override _invokeHook(callback: () => void): void {
-    const depth = injectionContextState.stack.length;
-    try {
-      callback();
-    } finally {
-      closeToDepth(depth);
-    }
-  }
+/** @internal Only container-owned factories can skip recording runtime calls. */
+export function instantiateProvider<T>(factory: () => T, injector: InjectorFn): T {
+  // Keep a normal Set so older bundles can still add their records.
+  const calls: iInjectionContextFrame["calls"] = new Set();
+  calls[RUNTIME_FRAME] = true;
+  return runIsolated(factory, injector, calls);
+}
+
+function collectScannerCalls(
+  scanner: iContextScanner,
+  factory: any,
+  injector: InjectorFn,
+  calls: Set<iInjectionNode<any>>,
+): void {
+  const direct = new Set<iInjectionNode<any>>();
+  runIsolated(
+    () => {
+      try {
+        for (const node of scanner.scan(factory)) direct.add(node);
+        // Commit direct and returned calls only if the scanner completes.
+        for (const node of direct) calls.add(node);
+      } catch (err) {
+        reportScanError(
+          "[Illuma] A context scanner threw during dependency scan; its injections were skipped:",
+          err,
+        );
+      }
+    },
+    injector,
+    direct,
+  );
 }
 
 function reportScanError(message: string, error: unknown): void {
   try {
-    Illuma.logger.error(message, error);
+    runIsolated(() => Illuma.logger.error(message, error));
   } catch {
     // A throwing custom logger must not turn a recoverable scan error into a failed provide().
   }

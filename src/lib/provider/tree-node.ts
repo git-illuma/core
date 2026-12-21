@@ -2,7 +2,7 @@ import type { NodeBase } from "../api/token";
 import { MultiNodeToken } from "../api/token";
 import type { iNodeInjectorOptions } from "../api/types";
 import type { LifecycleRefImpl } from "../container/lifecycle";
-import { InjectionContext } from "../context/context";
+import { instantiateProvider } from "../context/context";
 import { InjectionError } from "../errors";
 import type { iMiddleware } from "../plugins/middlewares";
 import { runMiddlewares } from "../plugins/middlewares/runner";
@@ -181,7 +181,7 @@ abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
     middlewares: iMiddleware[],
     root?: TreeRootNode,
   ): T {
-    const invoke = () => InjectionContext.instantiate(factory, this._retriever);
+    const invoke = () => instantiateProvider(factory, this._retriever);
     const build = middlewares.length
       ? () =>
           runMiddlewares(middlewares, {

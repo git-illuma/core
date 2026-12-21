@@ -4,7 +4,7 @@ import type { NodeBase } from "../api/token";
 import { MultiNodeToken, NodeToken } from "../api/token";
 import { extractToken, isNodeBase } from "../api/token-utils";
 import type { InjectorFn, iNodeInjectorOptions } from "../api/types";
-import { InjectionContext } from "../context";
+import { InjectionContext, instantiateProvider } from "../context/context";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global/global";
 import type { iMiddleware } from "../plugins/middlewares";
@@ -497,7 +497,7 @@ export class NodeContainer extends Illuma implements iDIContainer {
     const retriever: InjectorFn = (token, options) => this._resolve(token, options);
 
     const middlewares = [...Illuma._middlewares, ...this.collectMiddlewares()];
-    const contextFactory = () => InjectionContext.instantiate(factory, retriever);
+    const contextFactory = () => instantiateProvider(factory, retriever);
 
     if (!middlewares.length) return this._lifecycle.runFactory(contextFactory);
 

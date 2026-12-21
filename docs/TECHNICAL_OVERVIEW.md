@@ -479,7 +479,10 @@ abstract class InjectionContext {
 ```
 
 - **`contextOpen`**: Whether a context is currently active
-- **`calls`**: Set of all `nodeInject()` calls made during the current context
+- **`calls`** collects `nodeInject()` records during scans and in public
+  `InjectionContext.open()` and `InjectionContext.instantiate()` contexts.
+  Container-owned factories skip this recording during instantiation and
+  `produce()`. The container has already determined how to resolve their calls.
 - **`injector`**: Optional function to provide actual instances (used during instantiation)
 
 ### Context Lifecycle
@@ -503,8 +506,10 @@ const dependencies = InjectionContext.scan(factory);
 
 During scanning:
 
-- Context is open but `injector` is null
-- `nodeInject()` records the call and returns a placeholder `iInjectionNode`
+- The scan injector records dependencies through `nodeInject()` and returns
+  a placeholder proxy for ordinary tokens.
+- `LifecycleRef` resolves to a temporary lifecycle. Its cleanup hooks run when
+  the scan ends, with the caller's injection context restored between hooks.
 - Factory execution may throw errors (which are caught and ignored)
 - The goal is to discover what dependencies are needed, not to construct final instances
 
@@ -512,7 +517,7 @@ During scanning:
 > **Factories and constructors run twice.**
 >
 > Illuma discovers a provider's dependencies by *invoking* its factory in a
-> scan context, with every `nodeInject(...)` call short-circuited to a
+> scan context, with ordinary `nodeInject(...)` calls short-circuited to a
 > placeholder proxy ([SHAPE_SHIFTER](#injection-context)). That scan runs once
 > at registration time (`provide()` for factories, `useClass`, and
 > `@NodeInjectable()` classes), and the factory then runs again for real

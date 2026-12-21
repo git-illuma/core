@@ -128,20 +128,21 @@ export class LifecycleRefImpl {
     if (errors.length) throw errors[0];
   }
 
-  protected _invokeHook(callback: () => void): void {
-    callback();
-  }
-
   /**
    * Runs every callback in each group, isolating throws, and returns the
    * collected errors (empty if none threw). Groups run in the order given.
    */
-  private _runGuarded(groups: Array<Iterable<() => void>>): unknown[] {
+  private _runGuarded(groups: Hook[][]): unknown[] {
     const errors: unknown[] = [];
-    for (const group of groups) {
-      for (const cb of group) {
+    // The groups are snapshots. Avoid retaining two iterators on the stack
+    // at every level of a nested destroy cascade.
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
+      for (let j = 0; j < group.length; j++) {
+        const cb = group[j];
         try {
-          this._invokeHook(cb);
+          if (this instanceof ScanLifecycle) this.invoke(cb);
+          else cb();
         } catch (e) {
           errors.push(e);
         }
@@ -236,6 +237,13 @@ export class LifecycleRefImpl {
     this._destroyCallbacks.clear();
 
     if (errors.length) throw errors[0];
+  }
+}
+
+/** @internal Only dry-run hooks need to isolate the caller's injection context. */
+export class ScanLifecycle extends LifecycleRefImpl {
+  constructor(readonly invoke: (callback: Hook) => void) {
+    super();
   }
 }
 

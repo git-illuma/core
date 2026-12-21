@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { NodeToken, nodeInject } from "../api";
+import { type InjectorFn, NodeToken, nodeInject } from "../api";
 import { LifecycleRef } from "../container/lifecycle";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global";
 import type { iContextScanner } from "../plugins/context/types";
-import { InjectionContext } from "./context";
+import { InjectionContext, instantiateProvider } from "./context";
 import type { iInjectionNode } from "./types";
 
 describe("InjectionContext", () => {
@@ -89,6 +89,31 @@ describe("InjectionContext", () => {
   });
 
   describe("scan", () => {
+    it("preserves cleanup deduplication and unsubscribe during a dry run", () => {
+      const cleanup = mock();
+      const cancelled = mock();
+      InjectionContext.scan(() => {
+        const lifecycle = nodeInject(LifecycleRef);
+        lifecycle.beforeDestroy(cleanup);
+        lifecycle.beforeDestroy(cleanup);
+        lifecycle.onChildDestroy(cleanup);
+        lifecycle.beforeDestroy(cancelled);
+        lifecycle.beforeDestroy(cancelled)();
+      });
+      expect(cleanup).toHaveBeenCalledTimes(2);
+      expect(cancelled).not.toHaveBeenCalled();
+    });
+
+    it("returns a destroyed lifecycle on the first lookup after a scan", () => {
+      let saved!: InjectorFn;
+      InjectionContext.scan(() => {
+        saved = InjectionContext.injector!;
+      });
+      const lifecycle = saved(LifecycleRef);
+      expect(lifecycle.destroyed).toBe(true);
+      expect(saved(LifecycleRef)).toBe(lifecycle);
+    });
+
     it("should scan factory and return injection calls", () => {
       const token1 = new NodeToken("token1");
       const token2 = new NodeToken("token2");
@@ -137,6 +162,21 @@ describe("InjectionContext", () => {
   });
 
   describe("instantiate", () => {
+    it("reports injections when the public factory closes its own context", () => {
+      const token = new NodeToken<number>("reported");
+      InjectionContext.open(() => 1);
+      const calls = InjectionContext.instantiate(
+        () => {
+          nodeInject(token);
+          return InjectionContext.closeAndReport();
+        },
+        () => 2,
+      );
+      expect(Array.from(calls, (call) => call.token)).toEqual([token]);
+      expect(nodeInject(token)).toBe(1);
+      expect(InjectionContext.closeAndReport().size).toBe(1);
+    });
+
     it("restores the caller if a factory abandons a nested context", () => {
       const token = new NodeToken<number>("outer");
       InjectionContext.open(() => 1);
@@ -160,7 +200,7 @@ describe("InjectionContext", () => {
       try {
         InjectionContext.open(() => 1);
         nodeInject(token);
-        InjectionContext.instantiate(
+        instantiateProvider(
           () => {
             expect(nodeInject(token)).toBe(2);
             expect(InjectionContext.scan(() => nodeInject(token)).size).toBe(1);
@@ -215,6 +255,39 @@ describe("InjectionContext", () => {
   });
 
   describe("InjectionContext scanners", () => {
+    it.each(["cleanup", "logger"])(
+      "restores a caller whose frame a %s callback replaces at the same depth",
+      (source) => {
+        const token = new NodeToken<number>("caller");
+        const observed: number[] = [];
+        function replaceFrame() {
+          InjectionContext.closeAndReport();
+          InjectionContext.open(() => 3);
+        }
+        const logger = spyOn(Illuma.logger, "error").mockImplementation(() => {
+          if (source === "logger") replaceFrame();
+          throw new Error("logger failed");
+        });
+        InjectionContext.open(() => 1);
+        try {
+          InjectionContext.scan(() => {
+            const lifecycle = nodeInject(LifecycleRef);
+            lifecycle.beforeDestroy(() => observed.push(nodeInject(token)));
+            lifecycle.beforeDestroy(() => {
+              if (source === "cleanup") replaceFrame();
+              throw new Error("cleanup failed");
+            });
+          });
+          observed.push(nodeInject(token));
+          expect(observed).toEqual([1, 1]);
+          expect(logger).toHaveBeenCalledTimes(1);
+          expect(InjectionContext.closeAndReport().size).toBe(2);
+        } finally {
+          logger.mockRestore();
+        }
+      },
+    );
+
     it("keeps a scanner that closes its frame from writing into the factory scan", () => {
       const dep = new NodeToken<number>("factory");
       const stray = new NodeToken<number>("scanner");
