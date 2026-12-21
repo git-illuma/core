@@ -669,6 +669,24 @@ describe("injectEntryAsync", () => {
 });
 
 describe("async injection failure handling (#5 / #29)", () => {
+  it("starts a fresh group after the cached injector is destroyed", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const load = injectGroupAsync(() => [], { injector: parent.get(Injector) });
+    try {
+      const first = await load();
+      first.destroy();
+      const retry = load();
+      expect(load()).toBe(retry);
+      const second = await retry;
+      expect(second.destroyed).toBe(false);
+      expect(second).not.toBe(first);
+      expect(second.get(Injector)).toBe(second);
+    } finally {
+      parent.destroy();
+    }
+  });
+
   it.each([true, false])("detaches on config error (cache: %s)", (withCache) => {
     const parent = new NodeContainer();
     parent.bootstrap();

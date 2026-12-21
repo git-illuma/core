@@ -155,11 +155,13 @@ function createSubContainerCache<T>(
     : nodeInject(LifecycleRef);
   const withCache = opts?.withCache ?? true;
 
-  let cache: Promise<T> | null = null;
+  let cache: { child: NodeContainer; pending: Promise<T> } | null = null;
 
   return () => {
     if (lifecycle.destroyed) throw InjectionError.destroyed();
-    if (cache) return cache;
+    // A consumer can destroy the child through its injector while the parent lives.
+    if (cache?.child.destroyed) cache = null;
+    if (cache) return cache.pending;
 
     const subContainer = new NodeContainer({ parent });
     let pending: Promise<T>;
@@ -172,10 +174,19 @@ function createSubContainerCache<T>(
       throw err;
     }
 
-    if (withCache) cache = pending;
-    // Observe rejection without chaining a pass-through promise on success.
+    if (!withCache) {
+      // The caller owns this rejection. A detached catch would mark an
+      // ignored failure as handled and silence the host's rejection event.
+      return pending.catch((error) => {
+        disposeFailedChild(subContainer);
+        throw error;
+      });
+    }
+
+    cache = { child: subContainer, pending };
+    // Evict failed attempts without another promise hop on cached loads.
     pending.catch(() => {
-      if (cache === pending) cache = null;
+      if (cache?.pending === pending) cache = null;
       disposeFailedChild(subContainer);
     });
     return pending;

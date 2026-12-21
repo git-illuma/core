@@ -127,12 +127,13 @@ abstract class InjectionContextBase {
     // scratch lifecycle instead; every other token stays a shape-shifter.
     let scratch: LifecycleRefImpl | undefined;
 
+    const outerDepth = injectionContextState.stack.length;
     InjectionContextBase.open((token) => {
       if (token !== LifecycleRef) return SHAPE_SHIFTER;
       scratch ??= new LifecycleRefImpl();
       return scratch;
     });
-    const baseDepth = injectionContextState.stack.length;
+    const calls = InjectionContextBase._calls;
 
     // close() must run on every path: a throwing context scanner would
     // otherwise orphan the frame opened above and leave the context corrupted
@@ -142,12 +143,14 @@ abstract class InjectionContextBase {
         factory();
       } catch {
         // No-op: dry-run, unresolved injections are expected here
+      } finally {
+        closeToDepth(outerDepth + 1);
       }
 
       for (const scanner of InjectionContextBase._scanners) {
         try {
           const scanned = scanner.scan(factory);
-          for (const node of scanned) InjectionContextBase._calls.add(node);
+          for (const node of scanned) calls.add(node);
         } catch (err) {
           // A misbehaving scanner must not break provide() or corrupt the
           // shared context, but the error must not vanish silently.
@@ -155,17 +158,16 @@ abstract class InjectionContextBase {
             "[Illuma] A context scanner threw during dependency scan; its injections were skipped:",
             err,
           );
+        } finally {
+          // A scanner may have opened a nested context before throwing.
+          // The next scanner must see the original factory's frame.
+          closeToDepth(outerDepth + 1);
         }
       }
 
-      InjectionContextBase._flushInto(target);
+      for (const call of calls) target.add(call);
     } finally {
-      // Discard any frames a re-entrant scanner opened without closing, then
-      // close this scan's own frame, so the stack returns to its prior depth.
-      while (injectionContextState.stack.length > baseDepth) {
-        InjectionContextBase.close();
-      }
-      InjectionContextBase.close();
+      closeToDepth(outerDepth);
 
       // The instance this scan built is discarded the moment it ends, so its
       // teardown has to run now: nothing will ever be able to run it later.
@@ -202,6 +204,7 @@ abstract class InjectionContextBase {
    * @returns The instantiated value
    */
   public static instantiate<T>(factory: () => T, injector: InjectorFn): T {
+    const outerDepth = injectionContextState.stack.length;
     InjectionContextBase.open(injector);
     // Only scans and explicit open()/closeAndReport() consume the records.
     // Keep the flag on the frame's set so even older bundles restore it when
@@ -211,7 +214,7 @@ abstract class InjectionContextBase {
     try {
       return factory();
     } finally {
-      InjectionContextBase.close();
+      closeToDepth(outerDepth);
     }
   }
 
@@ -244,11 +247,10 @@ abstract class InjectionContextBase {
     InjectionContextBase.close();
     return calls;
   }
+}
 
-  /** @internal */
-  private static _flushInto(target: Set<iInjectionNode<any>>): void {
-    for (const call of InjectionContextBase._calls) target.add(call);
-  }
+function closeToDepth(depth: number): void {
+  while (injectionContextState.stack.length > depth) InjectionContextBase.close();
 }
 
 /**

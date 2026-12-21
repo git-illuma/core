@@ -131,6 +131,23 @@ describe("InjectionContext", () => {
   });
 
   describe("instantiate", () => {
+    it("restores the caller if a factory abandons a nested context", () => {
+      const token = new NodeToken<number>("outer");
+      InjectionContext.open(() => 1);
+      expect(() =>
+        InjectionContext.instantiate(
+          () => {
+            InjectionContext.open();
+            throw new Error("nested failure");
+          },
+          () => 2,
+        ),
+      ).toThrow("nested failure");
+      expect(nodeInject(token)).toBe(1);
+      expect(InjectionContext.closeAndReport().size).toBe(1);
+      expect(InjectionContext.contextOpen).toBe(false);
+    });
+
     it("keeps nested scans and explicit reports independent of runtime injections", () => {
       const token = new NodeToken<number>("nested");
       const add = vi.spyOn(InjectionContext, "addDep");
@@ -192,6 +209,34 @@ describe("InjectionContext", () => {
   });
 
   describe("InjectionContext scanners", () => {
+    it("keeps factory records and isolates a scanner that leaves a context open", () => {
+      const dep = new NodeToken<number>("factory");
+      const stray = new NodeToken<number>("stray");
+      const extra = new NodeToken<number>("next scanner");
+      const logger = vi.spyOn(Illuma.logger, "error").mockImplementation(() => {});
+      Illuma.extendContextScanner({
+        scan() {
+          InjectionContext.open(() => 42);
+          nodeInject(stray);
+          throw new Error("scanner failed");
+        },
+      });
+      Illuma.extendContextScanner({
+        scan() {
+          nodeInject(extra);
+          return new Set();
+        },
+      });
+      try {
+        const calls = InjectionContext.scan(() => nodeInject(dep));
+        expect(Array.from(calls, (call) => call.token)).toEqual([dep, extra]);
+        expect(logger).toHaveBeenCalledOnce();
+      } finally {
+        logger.mockRestore();
+        (Illuma as unknown as { __resetPlugins: () => void }).__resetPlugins();
+      }
+    });
+
     it("should utilize context scanners if available", () => {
       const testScanner: iContextScanner = {
         scan: (factory: any) => {
