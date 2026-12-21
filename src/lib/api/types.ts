@@ -5,7 +5,7 @@ import type { MultiNodeToken, NodeBase, NodeToken } from "./token";
  */
 export interface iNodeInjectorOptions {
   /**
-   * If true, returns null instead of throwing when the dependency is not found.
+   * Returns null for a missing single provider. Untracked factory reads still throw.
    * @default false
    */
   optional?: boolean;
@@ -20,6 +20,7 @@ export interface iNodeInjectorOptions {
 
   /**
    * If true, skips the current injector and checks parent injectors for the dependency.
+   * At the root, root-scoped singletons remain available as a fallback.
    * Mutually exclusive with `self`. When both are true, it throws a ConflictingStrategies error.
    * @default false
    */

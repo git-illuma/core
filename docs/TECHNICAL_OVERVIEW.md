@@ -172,7 +172,7 @@ During dependency graph resolution:
 2. If missing, resolver checks upstream (parent/root).
 3. If still missing and token is singleton, resolver creates a `ProtoNodeSingle` from token factory metadata.
 4. That proto node becomes part of the resolved tree and is attached to root container state.
-5. Once the singleton (and any transitive singleton/multi dependencies it pulled in) is attached to the root pool, the **transient proto nodes minted during this lazy pass are discarded** — exactly as `bootstrap()` clears its proto maps. A later, independent resolution therefore reuses the pooled node instead of rediscovering a stale proto and minting a duplicate.
+5. Each lookup that builds a late singleton has its own temporary proto maps. If the factory fails, a retry reuses any dependencies already instantiated in the root pool.
 
 This is why singleton classes can resolve without explicit `provide()` as long as they were made injectable.
 
@@ -525,9 +525,9 @@ During scanning:
 > (timers, network calls, `console.log`, throwing on bad config, mutating
 > module-level state) will fire twice.
 >
-> **Guidance:** keep constructors and factories side-effect free. Reserve
-> side-effecting initialization for an `afterBootstrap` hook on `LifecycleRef`,
-> or perform it lazily on the first method call after construction:
+> Keep constructors and factories side-effect free. Eager providers can use
+> `LifecycleRef.afterBootstrap`. The event does not replay for a provider
+> first created after bootstrap. For lazy providers, initialize on first use.
 >
 > ```typescript
 > @NodeInjectable()
@@ -550,18 +550,12 @@ During scanning:
 > Value providers (`{ provide: TOKEN, value: ... }`) and alias providers are
 > not affected — their factories are trivial and have no observable effect.
 
-#### 2. Instantiation Phase (Bootstrap)
+#### 2. Instantiation at bootstrap or on first use
 
-When instantiating a factory, Illuma provides actual dependencies:
-
-```typescript
-InjectionContext.instantiate(factory, (token, optional) => {
-  // Look up the dependency in the resolved tree
-  const node = dependencyPool.get(token);
-  if (!node && !optional) throw InjectionError.untracked(token);
-  return node?.instance ?? null;
-});
-```
+Both modes validate required dependencies and single-token declarations at
+bootstrap. A declared single token with neither an implementation nor a default
+factory raises `i400` even under `instant: false`. Lazy mode postpones the actual
+factory call until the first lookup.
 
 During instantiation:
 
@@ -578,6 +572,8 @@ An `iInjectionNode` represents a single dependency injection point:
 interface iInjectionNode<T> {
   readonly token: NodeToken<T> | MultiNodeToken<T>;
   readonly optional: boolean;
+  readonly self: boolean;
+  readonly skipSelf: boolean;
 }
 ```
 
@@ -843,28 +839,14 @@ class TreeNodeMulti<T> {
 
 ### Retriever Function
 
-The retriever function is critical during instantiation. It's passed as the `injector` to the injection context:
+During construction, `nodeInject()` looks up the dependency by token and scope
+in the factory's injection plan. Plain, `self` and `skipSelf` requests have
+separate lookup slots. A scanned optional request with no matching single
+provider returns `null`. A scanned multi request with no members returns `[]`.
 
-```typescript
-const retriever = (token: NodeBase<any>, optional?: boolean) => {
-  // Look up in local dependencies
-  const depNode = this._deps.get(token);
-  
-  // Check transparent nodes for multi-injection
-  if (!depNode && !optional) {
-    const transparent = Array.from(this._transparent).find(
-      n => n.proto.parent.token === token
-    );
-    if (transparent) return transparent.instance;
-    
-    throw InjectionError.untracked(token, node);
-  }
-
-  return depNode?.instance ?? null;
-};
-```
-
-When `nodeInject()` is called during factory execution, it calls this retriever to get the actual instance.
+If a branch, early return or exception hid the lookup during scanning, the
+actual read raises `i500`. Read dependencies before validating injected values,
+or use `injectDefer()` for a lookup that must happen later.
 
 ## Middlewares
 

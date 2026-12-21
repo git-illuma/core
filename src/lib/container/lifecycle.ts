@@ -1,5 +1,9 @@
 import { NodeToken } from "../api/token";
 import { InjectionError } from "../errors";
+import { Illuma } from "../global/global";
+
+type Hook = () => void;
+type Registration = { hooks: Set<Hook>; callback: Hook; cancelled: boolean };
 
 const LIFECYCLE_REF_TOKEN_KEY = Symbol.for("@illuma/core/LifecycleRefToken");
 
@@ -26,6 +30,57 @@ export class LifecycleRefImpl {
   private readonly _bootstrapChildCallbacks = new Set<() => void>();
 
   private _destroyed = false;
+  private _attempt?: Registration[];
+
+  private _register(hooks: Set<Hook>, callback: Hook): () => void {
+    const added =
+      this._attempt && !hooks.has(callback)
+        ? { hooks, callback, cancelled: false }
+        : undefined;
+    if (added) this._attempt?.push(added);
+    hooks.add(callback);
+    return () => {
+      // A nested lookup may later register the same function in its own right.
+      if (added?.cancelled) return;
+      if (added) added.cancelled = true;
+      hooks.delete(callback);
+    };
+  }
+
+  /** @internal A nested get() commits its own hooks even if its caller fails. */
+  public runFactory<T>(factory: () => T): T {
+    const outer = this._attempt;
+    const added: Registration[] = [];
+    this._attempt = added;
+    try {
+      return factory();
+    } catch (error) {
+      this._attempt = undefined;
+      const children: Hook[] = [];
+      const cleanup: Hook[] = [];
+      for (let i = added.length - 1; i >= 0; i--) {
+        const registration = added[i];
+        const { hooks, callback } = registration;
+        if (registration.cancelled || !hooks.delete(callback)) continue;
+        registration.cancelled = true;
+        if (hooks === this._destroyChildCallbacks) children.push(callback);
+        if (hooks === this._destroyCallbacks) cleanup.push(callback);
+      }
+      this._reportCleanupErrors("factory", this._runGuarded([children, cleanup]));
+      throw error;
+    } finally {
+      this._attempt = outer;
+    }
+  }
+
+  private _reportCleanupErrors(phase: string, errors: unknown[]): void {
+    if (!errors.length) return;
+    try {
+      Illuma.logger.error(`[Illuma] Cleanup during ${phase} rollback failed`, ...errors);
+    } catch {
+      // A custom logger must not mask the original failure.
+    }
+  }
 
   /**
    * Indicates whether the container that owns this references has already been destroyed.
@@ -42,8 +97,7 @@ export class LifecycleRefImpl {
    * @returns An unsubscribe function. Calling it unregisters the callback.
    */
   public afterBootstrap(callback: () => void): () => void {
-    this._bootstrapCallbacks.add(callback);
-    return () => this._bootstrapCallbacks.delete(callback);
+    return this._register(this._bootstrapCallbacks, callback);
   }
 
   /**
@@ -54,8 +108,7 @@ export class LifecycleRefImpl {
    * @returns An unsubscribe function. Calling it unregisters the callback.
    */
   public onChildBootstrap(callback: () => void): () => void {
-    this._bootstrapChildCallbacks.add(callback);
-    return () => this._bootstrapChildCallbacks.delete(callback);
+    return this._register(this._bootstrapChildCallbacks, callback);
   }
 
   /**
@@ -107,7 +160,7 @@ export class LifecycleRefImpl {
   }
 
   /** @internal Unwind only the resources acquired by a failed bootstrap. */
-  public rollbackHooks(snapshot: iLifecycleHookSnapshot): unknown[] {
+  public rollbackHooks(snapshot: iLifecycleHookSnapshot): void {
     const children = Array.from(this._destroyChildCallbacks).filter(
       (cb) => !snapshot.destroyChild.has(cb),
     );
@@ -120,7 +173,10 @@ export class LifecycleRefImpl {
     this._restore(this._bootstrapChildCallbacks, snapshot.bootstrapChild);
     this._restore(this._destroyCallbacks, snapshot.destroy);
     this._restore(this._destroyChildCallbacks, snapshot.destroyChild);
-    return this._runGuarded([children.reverse(), cleanup.reverse()]);
+    this._reportCleanupErrors(
+      "bootstrap",
+      this._runGuarded([children.reverse(), cleanup.reverse()]),
+    );
   }
 
   private _restore(target: Set<() => void>, snapshot: Set<() => void>): void {
@@ -136,8 +192,7 @@ export class LifecycleRefImpl {
    * @returns An unsubscribe function. Calling it unregisters the callback.
    */
   public beforeDestroy(callback: () => void): () => void {
-    this._destroyCallbacks.add(callback);
-    return () => this._destroyCallbacks.delete(callback);
+    return this._register(this._destroyCallbacks, callback);
   }
 
   /**
@@ -149,8 +204,7 @@ export class LifecycleRefImpl {
    * @returns An unsubscribe function
    */
   public onChildDestroy(callback: () => void): () => void {
-    this._destroyChildCallbacks.add(callback);
-    return () => this._destroyChildCallbacks.delete(callback);
+    return this._register(this._destroyChildCallbacks, callback);
   }
 
   /**

@@ -50,7 +50,8 @@ const CONFIG = new NodeToken<Config>('CONFIG');
 
 ### Default values with factory
 
-Tokens can have a default factory that runs if no explicit provider is registered:
+Declare the token with `provide(token)` to use its default factory. An explicit
+implementation can still override the declaration before bootstrap.
 
 ```typescript
 const LOGGER = new NodeToken<Logger>('LOGGER', {
@@ -58,7 +59,7 @@ const LOGGER = new NodeToken<Logger>('LOGGER', {
 });
 
 const container = new NodeContainer();
-// No provider registered for LOGGER
+container.provide(LOGGER);
 container.bootstrap();
 
 // Returns ConsoleLogger from the factory
