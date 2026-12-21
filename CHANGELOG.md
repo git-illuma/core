@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Fixed
-- `injectAsync` now handles classes, single tokens and multi tokens selected
-  with `import(...).then(...)`, including conditional returns inside `async`
-  loaders, whether the value type is inferred or supplied explicitly as `injectAsync<T>`.
+- `injectAsync` now infers the union of instances when a lazy loader chooses
+  between classes. It also preserves array-valued single tokens selected with
+  `import(...).then(...)` and accepts multi tokens resolved inside `new Promise`.
+  These forms work with inferred types and explicit `injectAsync<T>`.
 - An optional or multi injection skipped by the factory scan now raises `i500`
   when executed. A scanned dependency with no provider still returns `null`
   (optional) or `[]` (multi). Required dependencies still fail at bootstrap.

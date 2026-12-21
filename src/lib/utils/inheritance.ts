@@ -1,5 +1,5 @@
 import { nodeInject } from "../api/injection";
-import type { MultiNodeToken, NodeBase, NodeToken } from "../api/token";
+import type { MultiNodeToken, NodeToken } from "../api/token";
 import { extractToken } from "../api/token-utils";
 import { NodeContainer } from "../container";
 import { LifecycleRef } from "../container/lifecycle";
@@ -10,11 +10,13 @@ import { Injector } from "./injector";
 
 type MaybeAsyncFactory<T> = () => T | Promise<T>;
 
-// TypeScript uses the first overload to contextually type a loader, including
-// the unused rejection branch of .then() inside an async function. Keep T for
-// inline token construction, but let that branch fit a constructor or either
-// token kind. Real tokens have a boolean multi flag and match the overloads below.
-type LoaderContext<T> = NodeBase<T> & Ctor<T> & { readonly multi: never };
+// The first overload supplies the context for both new Promise(resolve => ...)
+// and the unused rejection branch of .then(). Leave out the optional opts so
+// resolve accepts a real multi token, but other overloads can distinguish the
+// inferred branch from a declared MultiNodeToken<T>, which includes opts.
+type MultiContext<T> = Omit<MultiNodeToken<T>, "opts">;
+type UnusedBranch = MultiNodeToken<unknown> & { readonly opts?: never };
+type LazySelection<T> = () => T | Promise<T | UnusedBranch>;
 
 interface iInjectionOptions {
   /**
@@ -83,19 +85,21 @@ export function injectGroupAsync(
  * @returns A function that returns a promise resolving to the injected instance(s)
  */
 export function injectAsync<T>(
-  fn: () => MultiNodeToken<T> | Promise<LoaderContext<T>>,
+  fn: () => MultiNodeToken<T> | Promise<MultiContext<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T[]>;
 export function injectAsync<T>(
-  fn: MaybeAsyncFactory<MultiNodeToken<T>>,
-  opts?: iInjectionOptions,
-): () => Promise<T[]>;
-export function injectAsync<T>(
-  fn: MaybeAsyncFactory<NodeToken<T>>,
+  fn: LazySelection<NodeToken<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T>;
+// Infer the constructors together before extracting their instance types.
+// An explicit injectAsync<T> uses the value-type overload below.
+export function injectAsync<T, C extends Ctor<T> | UnusedBranch>(
+  fn: MaybeAsyncFactory<C>,
+  opts?: iInjectionOptions,
+): () => Promise<InstanceType<Extract<C, Ctor<unknown>>>>;
 export function injectAsync<T>(
-  fn: MaybeAsyncFactory<Ctor<T>>,
+  fn: LazySelection<Ctor<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T>;
 export function injectAsync<T>(

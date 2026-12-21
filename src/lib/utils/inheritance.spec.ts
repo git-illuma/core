@@ -63,15 +63,19 @@ describe("injectAsync", () => {
   it("infers lazy selections inside async loaders with conditional returns", async () => {
     @NodeInjectable()
     class Local {
+      private readonly path = "local";
+
       save() {
-        return "local";
+        return this.path;
       }
     }
 
     @NodeInjectable()
     class Remote {
+      private readonly bucket = "remote";
+
       save() {
-        return "remote";
+        return this.bucket;
       }
     }
 
@@ -93,6 +97,8 @@ describe("injectAsync", () => {
       const many = injectAsync(async () => load().then((m) => m.multi), {
         config: [multi.withValue(1)],
       });
+      local satisfies () => Promise<Local | Remote>;
+      // @ts-expect-error Either implementation can be selected at runtime.
       local satisfies () => Promise<Local>;
       explicit satisfies typeof local;
       one satisfies () => Promise<string>;
@@ -107,6 +113,58 @@ describe("injectAsync", () => {
     expect(await getters.explicit()).toBeInstanceOf(Local);
     expect(await getters.one()).toBe("ok");
     expect(await getters.many()).toEqual([1]);
+    parent.destroy();
+  });
+
+  it("contextually types Promise executors that resolve a multi token", async () => {
+    const multi = new MultiNodeToken<string>("tags");
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const getters = parent.produce(() => {
+      const opts = { config: [multi.withValue("tag")] };
+      const explicit = injectAsync<string>(
+        () => new Promise((resolve) => resolve(multi)),
+        opts,
+      );
+      const inferred: () => Promise<string[]> = injectAsync(
+        () => new Promise((resolve) => resolve(multi)),
+        opts,
+      );
+      const wrapped = injectAsync<string>(
+        async () => new Promise((resolve) => resolve(multi)),
+        opts,
+      );
+      explicit satisfies typeof inferred;
+      wrapped satisfies typeof inferred;
+      // @ts-expect-error The resolved token must provide the requested element type.
+      injectAsync<number>(() => new Promise((resolve) => resolve(multi)));
+      return { explicit, inferred, wrapped };
+    });
+    expect(await getters.explicit()).toEqual(["tag"]);
+    expect(await getters.inferred()).toEqual(["tag"]);
+    expect(await getters.wrapped()).toEqual(["tag"]);
+    parent.destroy();
+  });
+
+  it("keeps a single array-valued token distinct from a multi token", async () => {
+    const items = new NodeToken<string[]>("items", { factory: () => ["one"] });
+    const multi = new MultiNodeToken<string>("tags");
+    const load = () => Promise.resolve({ items, multi });
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const getters = parent.produce(() => {
+      const get: () => Promise<string[]> = injectAsync(() => load().then((m) => m.items));
+      const wrapped: () => Promise<string[]> = injectAsync(async () =>
+        load().then((m) => m.items),
+      );
+      // @ts-expect-error The single token provides an array, not one element.
+      injectAsync<string>(() => load().then((m) => m.items));
+      // @ts-expect-error The loader must consistently select a single or multi token.
+      injectAsync(() => load().then((m) => (Math.random() ? m.items : m.multi)));
+      return { get, wrapped };
+    });
+    expect(await getters.get()).toEqual(["one"]);
+    expect(await getters.wrapped()).toEqual(["one"]);
     parent.destroy();
   });
 
