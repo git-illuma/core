@@ -46,6 +46,44 @@ describe("injectAsync", () => {
     parent.destroy();
   });
 
+  it("keeps contextual multi results and validates explicitly typed factories", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+
+    const getters = parent.produce(() => {
+      const sync: () => Promise<string[]> = injectAsync(() => new MultiNodeToken("sync"));
+      const asyncGroup: () => Promise<string[]> = injectAsync(
+        async () => new MultiNodeToken("async"),
+      );
+      const single = new NodeToken<string>("single", { factory: () => "ok" });
+      const multi = new MultiNodeToken<number>("multi");
+      const one = injectAsync<any>(() => single);
+      const many = injectAsync<any>(() => multi, { config: [multi.withValue(1)] });
+      // Explicit any erases the element type, but preserves the array shape.
+      one satisfies () => Promise<number>;
+      many satisfies () => Promise<any[]>;
+      const group = <T>(token: MultiNodeToken<T>): (() => Promise<T[]>) =>
+        injectAsync(() => token);
+      group(multi) satisfies () => Promise<number[]>;
+      injectAsync(() => new MultiNodeToken<never>("empty")) satisfies () => Promise<
+        never[]
+      >;
+      // @ts-expect-error Even an explicit any still requires a token or constructor.
+      injectAsync<any>(() => 123);
+      // @ts-expect-error Explicit any preserves the array shape of a multi result.
+      many satisfies () => Promise<number>;
+      // @ts-expect-error The expected array type must not override a typed token.
+      injectAsync(() => multi) satisfies () => Promise<string[]>;
+      return { sync, asyncGroup, one, many };
+    });
+
+    expect(await getters.sync()).toEqual([]);
+    expect(await getters.asyncGroup()).toEqual([]);
+    expect(await getters.one()).toBe("ok");
+    expect(await getters.many()).toEqual([1]);
+    parent.destroy();
+  });
+
   it("should inject class dependency", async () => {
     const parent = new NodeContainer();
 

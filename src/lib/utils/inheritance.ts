@@ -1,7 +1,6 @@
 import { nodeInject } from "../api/injection";
 import type { MultiNodeToken, NodeToken } from "../api/token";
 import { extractToken } from "../api/token-utils";
-import type { ExtractInjectedType } from "../api/types";
 import { NodeContainer } from "../container";
 import { LifecycleRef } from "../container/lifecycle";
 import { InjectionError } from "../errors";
@@ -10,6 +9,13 @@ import type { iInjector } from "./injector";
 import { Injector } from "./injector";
 
 type MaybeAsyncFactory<T> = () => T | Promise<T>;
+
+// Promise.then() defaults its rejection result to never. During inference keep
+// that branch empty instead of adding MultiNodeToken<never> to a class or
+// single-token export. The next overload still accepts real multi tokens of
+// never and generic T, for which this conditional may be unresolved.
+type InferredMultiToken<T> = [T] extends [never] ? never : MultiNodeToken<T>;
+
 interface iInjectionOptions {
   /**
    * Whether to cache the result of the injection function
@@ -72,18 +78,14 @@ export function injectGroupAsync(
  * @note
  * `injectAsync` should be called within an injection context where the parent container is accessible.
  *
- * @template N - The token or constructor returned by the factory
+ * @template T - The type of value being injected
  * @param fn - A function that returns a token, constructor, or a promise resolving to one
  * @returns A function that returns a promise resolving to the injected instance(s)
  */
-export function injectAsync<
-  N extends NodeToken<unknown> | MultiNodeToken<unknown> | Ctor<unknown>,
->(
-  fn: MaybeAsyncFactory<N>,
+export function injectAsync<T>(
+  fn: MaybeAsyncFactory<InferredMultiToken<T>>,
   opts?: iInjectionOptions,
-): () => Promise<N extends Ctor<infer T> ? T : ExtractInjectedType<N>>;
-// Infer the whole token above before Promise.then() can pick up the first
-// overload's contextual type. Keep explicit injectAsync<Value>(...) calls valid.
+): () => Promise<T[]>;
 export function injectAsync<T>(
   fn: MaybeAsyncFactory<MultiNodeToken<T>>,
   opts?: iInjectionOptions,

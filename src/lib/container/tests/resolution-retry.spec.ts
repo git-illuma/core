@@ -29,7 +29,10 @@ describe.each([true, false])("root bindings (instant: %s)", (instant) => {
     { self: true },
     { skipSelf: true },
   ])("shares implicit root singletons for %o", (options) => {
-    const service = new NodeToken("service", { singleton: true, factory: () => ({}) });
+    const service = new NodeToken<object>("service", {
+      singleton: true,
+      factory: () => ({}),
+    });
     const host = new NodeToken<object>("host");
     const root = new NodeContainer({ instant });
     root.bootstrap();
@@ -46,7 +49,10 @@ describe.each([true, false])("root bindings (instant: %s)", (instant) => {
   });
 
   it("uses the explicit root singleton for skipSelf even when a child overrides it", () => {
-    const service = new NodeToken("service", { singleton: true, factory: () => 0 });
+    const service = new NodeToken<number>("service", {
+      singleton: true,
+      factory: () => 0,
+    });
     const host = new NodeToken<number>("host");
     const root = new NodeContainer({ instant });
     const child = root.child({ instant });
@@ -62,7 +68,7 @@ describe.each([true, false])("root bindings (instant: %s)", (instant) => {
 
   it("resolves multi aliases through ancestors without installing a local default", () => {
     const plain = new NodeToken<number>("plain");
-    const fallback = new NodeToken("fallback", { factory: () => 7 });
+    const fallback = new NodeToken<number>("fallback", { factory: () => 7 });
     const group = new MultiNodeToken<number>("group");
     const root = new NodeContainer({ instant });
     const middle = root.child({ instant });
