@@ -347,24 +347,14 @@ export class NodeContainer extends Illuma implements iDIContainer {
       this.provide(Injector.withValue(this._injector));
       this.provide(LifecycleRef.withValue(this._lifecycle));
       this._rootNode = this._buildInjectionTree();
-      this._rootNode.build();
+      this._rootNode.build(this._lifecycle);
     } catch (error) {
       this._rootNode = undefined;
       this._protoNodes.clear();
       this._multiProtoNodes.clear();
       for (const [token, proto] of protoSnapshot) this._protoNodes.set(token, proto);
       for (const [token, proto] of multiSnapshot) this._multiProtoNodes.set(token, proto);
-      const errors = this._lifecycle.rollbackHooks(hookSnapshot);
-      if (errors.length) {
-        try {
-          Illuma.logger.error(
-            "[Illuma] Cleanup during bootstrap rollback failed",
-            ...errors,
-          );
-        } catch {
-          // Even a custom logger must not mask the original build failure.
-        }
-      }
+      this._lifecycle.rollbackHooks(hookSnapshot);
       throw error;
     }
 
@@ -472,7 +462,9 @@ export class NodeContainer extends Illuma implements iDIContainer {
     if (!self) {
       const upstream = this._getFromParent(token);
       if (upstream) return upstream.instance;
+    }
 
+    if (!isNodeContainer(this._parent)) {
       const rootSingleton = this._resolveSingletonFrom(this, token, true);
       if (rootSingleton) return rootSingleton.instance;
     }
@@ -507,16 +499,16 @@ export class NodeContainer extends Illuma implements iDIContainer {
     const middlewares = [...Illuma._middlewares, ...this.collectMiddlewares()];
     const contextFactory = () => InjectionContext.instantiate(factory, retriever);
 
-    if (!middlewares.length) {
-      return contextFactory();
-    }
+    if (!middlewares.length) return this._lifecycle.runFactory(contextFactory);
 
     const deps = InjectionContext.scan(factory);
-    return runMiddlewares(middlewares, {
-      token: new NodeToken<T>("ProducedNode"),
-      deps: new Set([...deps.values()].map((d) => d.token)),
-      factory: contextFactory,
-    });
+    return this._lifecycle.runFactory(() =>
+      runMiddlewares(middlewares, {
+        token: new NodeToken<T>("ProducedNode"),
+        deps: new Set([...deps.values()].map((d) => d.token)),
+        factory: contextFactory,
+      }),
+    );
   }
 
   public destroy(): void {
@@ -578,10 +570,15 @@ export class NodeContainer extends Illuma implements iDIContainer {
       return instantiate ? root._rootNode.obtain(token) : existing;
     }
 
-    let proto = root._protoNodes.get(token) as ProtoNodeSingle<T> | undefined;
+    // A failed late build may already have pooled some dependencies. Never let
+    // its temporary protos shadow those instances on a retry or nested get().
+    const singleNodes = root._bootstrapped
+      ? new Map<NodeToken<any>, ProtoNodeSingle>()
+      : root._protoNodes;
+    let proto = singleNodes.get(token) as ProtoNodeSingle<T> | undefined;
     if (!proto) {
       proto = new ProtoNodeSingle(token, token.opts.factory);
-      root._protoNodes.set(token, proto);
+      singleNodes.set(token, proto);
     } else if (!proto.hasFactory() && token.opts.factory) {
       proto.setFactory(token.opts.factory);
     }
@@ -594,16 +591,13 @@ export class NodeContainer extends Illuma implements iDIContainer {
     const treeNode = resolveTreeNode(
       proto,
       cache,
-      root._protoNodes,
-      root._multiProtoNodes,
+      singleNodes,
+      new Map(),
       undefined,
       root._findNode.bind(root),
     );
 
     root._rootNode.registerDependency(treeNode);
-
-    root._protoNodes.clear();
-    root._multiProtoNodes.clear();
 
     return instantiate ? root._rootNode.obtain(token) : root._rootNode.find(token);
   }
@@ -661,7 +655,9 @@ export class NodeContainer extends Illuma implements iDIContainer {
       ...this._multiProtoNodes.values(),
     ];
 
-    const upstreamGetter: UpstreamGetter = this._resolverFromParent.bind(this);
+    const upstreamGetter: UpstreamGetter | undefined = isNodeContainer(this._parent)
+      ? this._resolverFromParent.bind(this)
+      : undefined;
 
     for (const node of nodes) {
       if (cache.has(node)) continue;

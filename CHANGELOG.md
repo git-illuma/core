@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (optional) or `[]` (multi). Required dependencies still fail at bootstrap.
 - A factory can read a token both normally and with `self: true` without
   leaking inherited values into the local result or creating a child singleton.
+- Root singletons resolve consistently with `self` and `skipSelf`, regardless
+  of provider order. Retrying a failed late singleton reuses any dependencies
+  already created by the first attempt.
+- A multi alias to a single token now honors ancestor bindings before the
+  token's default factory. It no longer shadows the ancestor in the child.
+- Lazy bootstrap reports `i400` for a single-token declaration with no
+  implementation or default factory, without instantiating valid providers.
+- Failed lazy factories, late singletons and `produce()` calls release their
+  own resources and children while keeping successful nested lookups alive.
 - A failed eager build runs cleanup for its own children and resources before
   retry, preserving the original error and pre-existing hooks.
 - ESM and CommonJS containers from the same release can share a hierarchy.

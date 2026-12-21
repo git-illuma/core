@@ -33,7 +33,10 @@ function resolveDependency(
   const self = options ? options.self : false;
   const optional = options ? options.optional : false;
 
-  if (!skipSelf) {
+  // Root singletons are local to the root and remain its fallback for skipSelf.
+  const rootSingleton =
+    !upstreamGetter && token instanceof NodeToken && token.opts?.singleton;
+  if (!skipSelf || rootSingleton) {
     if (token instanceof NodeToken) {
       const p = singleNodes.get(token);
       if (p) return p;
@@ -53,9 +56,7 @@ function resolveDependency(
     if (upstream) return upstream;
   }
 
-  // self only sees an existing local binding. Synthesizing a singleton here
-  // would create a second copy in the child and shadow its parent.
-  if (!self && !skipSelf && token instanceof NodeToken && token.opts?.singleton) {
+  if (rootSingleton) {
     const singletonProto = new ProtoNodeSingle(token, token.opts.factory);
     singleNodes.set(token, singletonProto);
     return singletonProto;
@@ -145,12 +146,10 @@ export function resolveTreeNode<T>(
         if (provider instanceof NodeToken) {
           let p = singleNodes.get(provider);
           if (!p) {
-            if (provider.opts?.singleton) {
-              const rootSingleton = upstreamGetter?.(provider);
-              if (rootSingleton) {
-                deps.push({ dep: rootSingleton });
-                continue;
-              }
+            const existing = localGetter?.(provider) ?? upstreamGetter?.(provider);
+            if (existing) {
+              deps.push({ dep: existing });
+              continue;
             }
 
             p = new ProtoNodeSingle(provider);

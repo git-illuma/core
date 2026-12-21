@@ -1,6 +1,7 @@
 import type { NodeBase } from "../api/token";
 import { MultiNodeToken } from "../api/token";
 import type { iNodeInjectorOptions } from "../api/types";
+import type { LifecycleRefImpl } from "../container/lifecycle";
 import { InjectionContext } from "../context/context";
 import { InjectionError } from "../errors";
 import type { iMiddleware } from "../plugins/middlewares";
@@ -18,6 +19,7 @@ export type InjectionPool =
 export class TreeRootNode {
   private readonly _deps: Set<TreeNode<any>> = new Set();
   private readonly _treePool: InjectionPool = new Map();
+  private _lifecycle?: LifecycleRefImpl;
 
   constructor(
     public readonly instant = true,
@@ -53,13 +55,19 @@ export class TreeRootNode {
     this._deps.add(node);
   }
 
-  public build(): void {
+  public build(lifecycle?: LifecycleRefImpl): void {
     for (const dep of this._deps) {
       if ("token" in dep.proto) this._treePool.set(dep.proto.token, dep);
 
       if (this.instant) dep.instantiate(this._treePool, this);
       else dep.collectPool(this._treePool, this);
     }
+    // Eager bootstrap rolls back the entire graph. Later builds own just their hooks.
+    this._lifecycle = lifecycle;
+  }
+
+  public runFactory<T>(factory: () => T): T {
+    return this._lifecycle ? this._lifecycle.runFactory(factory) : factory();
   }
 
   public obtain<T>(token: NodeBase<T>): TreeNode<T> | null {
@@ -168,6 +176,24 @@ abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
     throw InjectionError.untracked(token, owner);
   };
 
+  protected createInstance<T>(
+    token: NodeBase<T>,
+    factory: () => T,
+    middlewares: iMiddleware[],
+    root?: TreeRootNode,
+  ): T {
+    const invoke = () => InjectionContext.instantiate(factory, this._retriever);
+    const build = middlewares.length
+      ? () =>
+          runMiddlewares(middlewares, {
+            token,
+            factory: invoke,
+            deps: new Set(this._depsTokens),
+          })
+      : invoke;
+    return root ? root.runFactory(build) : build();
+  }
+
   public addDependency(node: TreeNode<any>, options?: iNodeInjectorOptions): void {
     if (node instanceof TreeNodeTransparent) {
       const token = node.proto.parent.token;
@@ -235,6 +261,10 @@ export class TreeNodeSingle<T = any> extends FactoryNode<ProtoNodeSingle<T>> {
   }
 
   public collectPool(pool: InjectionPool, root?: TreeRootNode): void {
+    // Lazy mode defers construction, but a bare declaration cannot be fulfilled.
+    if (!this.proto.factory && !this.proto.token.opts?.factory) {
+      throw InjectionError.notFound(this.proto.token);
+    }
     this._home.capture(pool, root);
     const homePool = this._home.poolFor(pool) ?? pool;
     const homeRoot = this._home.rootFor(root);
@@ -310,17 +340,12 @@ export class TreeNodeSingle<T = any> extends FactoryNode<ProtoNodeSingle<T>> {
       const factory = this.proto.factory ?? this.proto.token.opts?.factory;
       if (!factory) throw InjectionError.notFound(this.proto.token);
 
-      if (!middlewares.length) {
-        this._instance = InjectionContext.instantiate(factory, this._retriever);
-      } else {
-        const contextFactory = () =>
-          InjectionContext.instantiate(factory, this._retriever);
-        this._instance = runMiddlewares(middlewares, {
-          token: this.proto.token,
-          factory: contextFactory,
-          deps: new Set(this._depsTokens),
-        });
-      }
+      this._instance = this.createInstance(
+        this.proto.token,
+        factory,
+        middlewares,
+        homeRoot,
+      );
     } finally {
       this._inProgress = false;
     }
@@ -412,22 +437,12 @@ export class TreeNodeTransparent<T = any> extends FactoryNode<ProtoNodeTranspare
         this._skipSelfList[i].instantiate(homePool, homeRoot);
       }
 
-      if (!middlewares.length) {
-        this._instance = InjectionContext.instantiate(
-          this.proto.factory,
-          this._retriever,
-        );
-      } else {
-        const refFactory = () => {
-          return InjectionContext.instantiate(this.proto.factory, this._retriever);
-        };
-
-        this._instance = runMiddlewares(middlewares, {
-          token: this.proto.parent.token,
-          factory: refFactory,
-          deps: new Set(this._depsTokens),
-        });
-      }
+      this._instance = this.createInstance(
+        this.proto.parent.token,
+        this.proto.factory,
+        middlewares,
+        homeRoot,
+      );
     } finally {
       this._inProgress = false;
     }

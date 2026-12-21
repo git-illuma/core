@@ -34,17 +34,24 @@ Sometimes you need to explicitly constrain this traversal to either:
 
 When `self: true` is passed, the container stops traversal and **only looks for the provider in the current (local) container**.
 
-If the provider is not registered locally, a `NotFound` error (`[i400]`) will be thrown (*unless `optional: true` is also provided*).
+Root-scoped singletons count as local in the root even before the first lookup.
+In a child, `self` sees only an explicit local binding. A missing single provider
+raises `i400` unless the request is optional. A local multi request excludes inherited members.
 
 ### `skipSelf`
 
 When `skipSelf: true` is passed, the container **ignores providers in the current container** and immediately delegates the resolution to the parent container.
 
-If the container has no parent, or if none of the parents provide the dependency, a `NotFound` error (`[i400]`) will be thrown (*unless `optional: true` is also provided*).
+At the root, `skipSelf` still resolves a root-scoped singleton, including an
+explicit root override. This preserves the singleton fallback used by `get()`
+and `produce()`. Other single tokens with no matching ancestor raise `i400`
+unless optional. A multi request with no ancestor members returns `[]`.
 
 ### `optional`
 
-When `optional: true` is passed, the container does not throw an error if the dependency cannot be resolved. Instead, it safely returns `null`. This can be used in combination with `self` or `skipSelf`.
+A missing optional single provider yields `null`. This works with `self` and
+`skipSelf`. If a factory reaches an injection that its scan missed in that scope,
+Illuma reports `i500` even for optional and multi requests.
 
 ## Usage
 
