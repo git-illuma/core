@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { NodeToken } from "../../api/token";
 import { InjectionError } from "../../errors";
 import type { TreeRootNode } from "../../provider";
@@ -9,7 +9,7 @@ describe("Container lifecycle", () => {
   it("should cascade destroy containers bottom-up", () => {
     const root = new NodeContainer();
     let prev: NodeContainer = root;
-    const spy = vi.fn();
+    const spy = mock();
 
     for (let i = 0; i < 5; i++) {
       const child = new NodeContainer({ parent: prev });
@@ -29,7 +29,7 @@ describe("Container lifecycle", () => {
   it("child container should subscribe to parent destroy when created", () => {
     const root = new NodeContainer();
     const lsRef = (<any>root)._lifecycle as LifecycleRefImpl;
-    const spy = vi.spyOn(lsRef, "onChildDestroy");
+    const spy = spyOn(lsRef, "onChildDestroy");
 
     new NodeContainer({ parent: root });
     expect(spy).toHaveBeenCalledTimes(1);
@@ -59,7 +59,7 @@ describe("Container lifecycle", () => {
   it("should throw if destroy is called multiple times", () => {
     const container = new NodeContainer();
     container.destroy();
-    expect(() => container.destroy()).toThrowError(InjectionError);
+    expect(() => container.destroy()).toThrow(InjectionError);
   });
 });
 

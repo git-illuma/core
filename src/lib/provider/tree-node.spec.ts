@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, NodeToken, nodeInject } from "../api";
 import { InjectionError } from "../errors";
 import {
@@ -139,7 +139,7 @@ describe("TreeRootNode", () => {
       const root = new TreeRootNode(false);
 
       const token = new NodeToken<string>("test");
-      const factorySpy = vi.fn(() => "value");
+      const factorySpy = mock(() => "value");
 
       const node = createSingleNode(token, factorySpy);
 
@@ -166,7 +166,7 @@ describe("TreeRootNode", () => {
       const node1Token = new NodeToken<string>("node1");
       const node2Token = new NodeToken<string>("node2");
 
-      const sharedFactorySpy = vi.fn(() => "shared-value");
+      const sharedFactorySpy = mock(() => "shared-value");
       const node1Factory = () => nodeInject(sharedToken).slice(0, 6);
       const node2Factory = () => nodeInject(sharedToken).slice(7);
 
@@ -200,9 +200,9 @@ describe("TreeRootNode", () => {
       const token1 = new NodeToken<string>("node1");
       const token2 = new NodeToken<string>("node2");
 
-      const deepFactorySpy = vi.fn(() => "shared-value");
-      const node1FactorySpy = vi.fn(() => nodeInject(deepToken).slice(0, 6));
-      const node2FactorySpy = vi.fn(() => nodeInject(token1).slice(3));
+      const deepFactorySpy = mock(() => "shared-value");
+      const node1FactorySpy = mock(() => nodeInject(deepToken).slice(0, 6));
+      const node2FactorySpy = mock(() => nodeInject(token1).slice(3));
 
       const deepNode = createSingleNode(deepToken, deepFactorySpy);
       expect(deepFactorySpy).toHaveBeenCalledTimes(1);

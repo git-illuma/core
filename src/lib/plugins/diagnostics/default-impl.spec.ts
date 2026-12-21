@@ -1,14 +1,14 @@
-import type { MockInstance } from "vitest";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { DiagnosticsDefaultReporter } from "./default-impl";
 import type { iDiagnosticsReport } from "./types";
 
 describe("DiagnosticsDefaultReporter", () => {
-  let consoleLogSpy: MockInstance<typeof console.log>;
+  let consoleLogSpy: Mock<typeof console.log>;
   let reporter: DiagnosticsDefaultReporter;
 
   beforeEach(() => {
-    consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    consoleLogSpy = spyOn(console, "log").mockImplementation(() => {});
     reporter = new DiagnosticsDefaultReporter();
   });
 

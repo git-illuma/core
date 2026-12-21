@@ -192,7 +192,6 @@ export function isInjectable<T>(ctor: unknown): ctor is Ctor<T> {
 
 /** @internal */
 export function getInjectableToken<T>(ctor: Ctor<T>): NodeToken<T> {
-  // biome-ignore lint/style/noNonNullAssertion: We explicitly check for existence above
   if (Illuma._classRegistry.has(ctor)) return Illuma._classRegistry.get(ctor)!;
   throw InjectionError.invalidCtor(ctor);
 }

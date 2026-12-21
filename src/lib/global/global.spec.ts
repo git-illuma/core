@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import type { iInjectionNode } from "../context";
 import type { iContextScanner } from "../plugins/context/types";
 import type {
@@ -7,7 +7,7 @@ import type {
 } from "../plugins/diagnostics/types";
 import { Illuma } from "./global";
 
-vi.spyOn(console, "log").mockImplementation(() => {});
+spyOn(console, "log").mockImplementation(() => {});
 
 // Test subclass to expose protected methods
 class TestPluginContainer extends Illuma {
@@ -32,7 +32,7 @@ describe("Illuma", () => {
   describe("extendDiagnostics", () => {
     it("should register and call diagnostics module", () => {
       const mockModule: iDiagnosticsModule = {
-        onReport: vi.fn(),
+        onReport: mock(),
       };
 
       Illuma.extendDiagnostics(mockModule);
@@ -51,10 +51,10 @@ describe("Illuma", () => {
     it("should call multiple modules in order", () => {
       const callOrder: number[] = [];
       const mockModule1: iDiagnosticsModule = {
-        onReport: vi.fn(() => callOrder.push(1)),
+        onReport: mock(() => callOrder.push(1)),
       };
       const mockModule2: iDiagnosticsModule = {
-        onReport: vi.fn(() => callOrder.push(2)),
+        onReport: mock(() => callOrder.push(2)),
       };
 
       Illuma.extendDiagnostics(mockModule1);
@@ -73,7 +73,7 @@ describe("Illuma", () => {
   describe("extendContextScanner", () => {
     it("should register context scanner", () => {
       const mockScanner: iContextScanner = {
-        scan: vi.fn(() => new Set<iInjectionNode<unknown>>()),
+        scan: mock(() => new Set<iInjectionNode<unknown>>()),
       };
 
       Illuma.extendContextScanner(mockScanner);
@@ -85,10 +85,10 @@ describe("Illuma", () => {
 
     it("should register multiple scanners in order", () => {
       const mockScanner1: iContextScanner = {
-        scan: vi.fn(() => new Set<iInjectionNode<unknown>>()),
+        scan: mock(() => new Set<iInjectionNode<unknown>>()),
       };
       const mockScanner2: iContextScanner = {
-        scan: vi.fn(() => new Set<iInjectionNode<unknown>>()),
+        scan: mock(() => new Set<iInjectionNode<unknown>>()),
       };
 
       Illuma.extendContextScanner(mockScanner1);
@@ -114,9 +114,9 @@ describe("Illuma", () => {
     });
 
     it("should route output through the registered logger", () => {
-      const log = vi.fn();
-      const warn = vi.fn();
-      const error = vi.fn();
+      const log = mock();
+      const warn = mock();
+      const error = mock();
 
       Illuma.setLogger({ log, warn, error });
 
@@ -130,8 +130,8 @@ describe("Illuma", () => {
     });
 
     it("should restore the default logger when given null", () => {
-      const log = vi.fn();
-      Illuma.setLogger({ log, warn: vi.fn(), error: vi.fn() });
+      const log = mock();
+      Illuma.setLogger({ log, warn: mock(), error: mock() });
       Illuma.setLogger(null);
 
       Illuma.logger.log("x");

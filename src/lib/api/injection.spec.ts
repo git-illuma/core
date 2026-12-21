@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { NodeContainer } from "../container/container";
 import { InjectionContext } from "../context";
 import { InjectionError } from "../errors";
@@ -142,7 +142,7 @@ describe("nodeInject", () => {
   describe("Injector function delegation", () => {
     it("should delegate to injector function when set", () => {
       const token = new NodeToken<string>("TestToken");
-      const mockInjector = vi.fn().mockReturnValue("injected value");
+      const mockInjector = mock().mockReturnValue("injected value");
 
       InjectionContext.open(mockInjector);
 
@@ -154,7 +154,7 @@ describe("nodeInject", () => {
 
     it("should pass optional parameter to injector", () => {
       const token = new NodeToken<string>("TestToken");
-      const mockInjector = vi.fn().mockReturnValue(null);
+      const mockInjector = mock().mockReturnValue(null);
 
       InjectionContext.open(mockInjector);
 
@@ -168,7 +168,7 @@ describe("nodeInject", () => {
       @NodeInjectable()
       class TestService {}
 
-      const mockInjector = vi.fn().mockReturnValue(new TestService());
+      const mockInjector = mock().mockReturnValue(new TestService());
       InjectionContext.open(mockInjector);
 
       nodeInject(TestService);
@@ -181,7 +181,7 @@ describe("nodeInject", () => {
 
     it("should still register injection even when injector is present", () => {
       const token = new NodeToken<string>("TestToken");
-      const mockInjector = vi.fn().mockReturnValue("value");
+      const mockInjector = mock().mockReturnValue("value");
 
       InjectionContext.open(mockInjector);
 
@@ -195,7 +195,7 @@ describe("nodeInject", () => {
   describe("Return type behavior", () => {
     it("should return array type for MultiNodeToken with injector", () => {
       const token = new MultiNodeToken<string>("MultiToken");
-      const mockInjector = vi.fn().mockReturnValue(["value1", "value2"]);
+      const mockInjector = mock().mockReturnValue(["value1", "value2"]);
 
       InjectionContext.open(mockInjector);
 
@@ -207,7 +207,7 @@ describe("nodeInject", () => {
 
     it("should return single value for NodeToken with injector", () => {
       const token = new NodeToken<string>("SingleToken");
-      const mockInjector = vi.fn().mockReturnValue("single value");
+      const mockInjector = mock().mockReturnValue("single value");
 
       InjectionContext.open(mockInjector);
 
@@ -218,7 +218,7 @@ describe("nodeInject", () => {
 
     it("should return null for optional NodeToken when not found", () => {
       const token = new NodeToken<string>("OptionalToken");
-      const mockInjector = vi.fn().mockReturnValue(null);
+      const mockInjector = mock().mockReturnValue(null);
 
       InjectionContext.open(mockInjector);
 
@@ -229,7 +229,7 @@ describe("nodeInject", () => {
 
     it("should return empty array for MultiNodeToken when no providers exist", () => {
       const token = new MultiNodeToken<string>("EmptyMultiToken");
-      const mockInjector = vi.fn().mockReturnValue([]);
+      const mockInjector = mock().mockReturnValue([]);
 
       InjectionContext.open(mockInjector);
 
@@ -311,7 +311,7 @@ describe("nodeInject", () => {
 
     it("should handle injector throwing error", () => {
       const token = new NodeToken<string>("TestToken");
-      const mockInjector = vi.fn().mockImplementation(() => {
+      const mockInjector = mock().mockImplementation(() => {
         throw new Error("Injector error");
       });
 
@@ -374,7 +374,7 @@ describe("nodeInject", () => {
 
     it("should work with InjectionContext.instantiate pattern", () => {
       const token = new NodeToken<string>("TestToken");
-      const mockInjector = vi.fn().mockReturnValue("instantiated");
+      const mockInjector = mock().mockReturnValue("instantiated");
 
       const factory = () => {
         return nodeInject(token);

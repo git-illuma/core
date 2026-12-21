@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { ERR_CODES, InjectionError } from "../errors";
 import { MultiNodeToken, NodeBase, NodeToken } from "./token";
 

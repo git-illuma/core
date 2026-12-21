@@ -1,5 +1,5 @@
-import type { MockInstance } from "vitest";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../../api";
 import { extractToken } from "../../api/token-utils";
 import { NodeContainer } from "../../container";
@@ -9,7 +9,7 @@ import * as builtIn from "./built-in";
 
 describe("Performance measurement", () => {
   it("should measure performance when enabled", () => {
-    const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const container = new NodeContainer({ measurePerformance: true });
     container.bootstrap();
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Bootstrapped in"));
@@ -171,13 +171,12 @@ describe("allocation tracking", () => {
 });
 
 describe("Plugin: Diagnostics", () => {
-  let consoleLogSpy: MockInstance;
+  let consoleLogSpy: Mock<typeof console.log>;
 
   beforeEach(() => {
-    consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    consoleLogSpy = spyOn(console, "log").mockImplementation(() => {});
     // Reset the enabled flag and plugin registrations before each test
     builtIn.__resetDiagnosticsState();
-    // biome-ignore lint/complexity/useLiteralKeys: Accessing internal reset method for testing
     Illuma["__resetPlugins"]();
   });
 
@@ -203,7 +202,7 @@ describe("Plugin: Diagnostics", () => {
 
   it("should call registered diagnostics modules when enabled", () => {
     const mockDiagnosticsModule = {
-      onReport: vi.fn(),
+      onReport: mock(),
     };
 
     builtIn.enableIllumaDiagnostics();
@@ -230,7 +229,7 @@ describe("Plugin: Diagnostics", () => {
 
   it("should pass correct report data to diagnostics modules", () => {
     const mockDiagnosticsModule = {
-      onReport: vi.fn(),
+      onReport: mock(),
     };
 
     builtIn.enableIllumaDiagnostics();
@@ -347,10 +346,10 @@ describe("Plugin: Diagnostics", () => {
 
   it("should call multiple diagnostics modules in sequence", () => {
     const mockModule1 = {
-      onReport: vi.fn(),
+      onReport: mock(),
     };
     const mockModule2 = {
-      onReport: vi.fn(),
+      onReport: mock(),
     };
 
     builtIn.enableIllumaDiagnostics();
@@ -380,7 +379,7 @@ describe("Plugin: Diagnostics", () => {
 
   it("should include bootstrap duration in diagnostics report", () => {
     const mockDiagnosticsModule = {
-      onReport: vi.fn(),
+      onReport: mock(),
     };
 
     builtIn.enableIllumaDiagnostics();

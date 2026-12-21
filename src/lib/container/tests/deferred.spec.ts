@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../../api";
 import { InjectionError } from "../../errors";
 import { NodeContainer } from "../container";
@@ -9,7 +9,7 @@ describe("deferred instantiation", () => {
   it("should defer instantiation until first get", () => {
     const container = new NodeContainer(params);
     const token = new NodeToken<number>("TOKEN");
-    const tFactorySpy = vi.fn(() => 42);
+    const tFactorySpy = mock(() => 42);
 
     container.provide(token.withFactory(tFactorySpy));
 
@@ -35,8 +35,8 @@ describe("deferred instantiation", () => {
     const container = new NodeContainer(params);
     const tokenA = new NodeToken<number>("TOKEN_A");
     const tokenB = new NodeToken<number>("TOKEN_B");
-    const factoryASpy = vi.fn(() => 7);
-    const factoryBSpy = vi.fn(() => {
+    const factoryASpy = mock(() => 7);
+    const factoryBSpy = mock(() => {
       const a = nodeInject(tokenA);
       return a * 3;
     });
@@ -69,7 +69,7 @@ describe("deferred instantiation", () => {
   it("should defer instantiation in injectable classes", () => {
     const container = new NodeContainer(params);
     const token = new NodeToken<string>("TOKEN");
-    const factorySpy = vi.fn(() => "deferred-value");
+    const factorySpy = mock(() => "deferred-value");
 
     @NodeInjectable()
     class TestClass {
@@ -112,13 +112,13 @@ describe("deferred instantiation", () => {
     const tokenA = new NodeToken<string>("TOKEN_A");
     const tokenB = new NodeToken<string>("TOKEN_B");
 
-    const factoryASpy = vi.fn(() => "value-a");
-    const factoryBSpy = vi.fn(() => {
+    const factoryASpy = mock(() => "value-a");
+    const factoryBSpy = mock(() => {
       const a = nodeInject(tokenA);
       return `value-b-depends-on-${a}`;
     });
 
-    const classSpy = vi.fn();
+    const classSpy = mock();
     @NodeInjectable()
     class MainService {
       public readonly depB = nodeInject(tokenB);
@@ -154,7 +154,7 @@ describe("deferred instantiation", () => {
   it("should work with produce()", () => {
     const container = new NodeContainer(params);
     const token = new NodeToken<string>("TOKEN");
-    const factorySpy = vi.fn(() => "deferred-value");
+    const factorySpy = mock(() => "deferred-value");
 
     container.provide(token.withFactory(factorySpy));
     container.bootstrap();
@@ -174,8 +174,8 @@ describe("deferred instantiation", () => {
   it("should handle multi nodes in produce() within injectable class", () => {
     const container = new NodeContainer(params);
     const token = new MultiNodeToken<string>("TOKEN");
-    const factorySpy1 = vi.fn(() => "deferred-value-1");
-    const factorySpy2 = vi.fn(() => "deferred-value-2");
+    const factorySpy1 = mock(() => "deferred-value-1");
+    const factorySpy2 = mock(() => "deferred-value-2");
 
     @NodeInjectable()
     class TestClass {
@@ -228,7 +228,7 @@ describe("deferred instantiation", () => {
     const parent = new NodeContainer(params);
     const child = new NodeContainer({ parent, ...params });
     const token = new NodeToken<string>("TOKEN");
-    const factorySpy = vi.fn(() => "deferred-value");
+    const factorySpy = mock(() => "deferred-value");
 
     parent.provide(token.withFactory(factorySpy));
 
@@ -249,8 +249,8 @@ describe("deferred instantiation", () => {
   it("should work with multi-token providers", () => {
     const container = new NodeContainer(params);
     const token = new MultiNodeToken<string>("TOKEN");
-    const factorySpy1 = vi.fn(() => "deferred-value-1");
-    const factorySpy2 = vi.fn(() => "deferred-value-2");
+    const factorySpy1 = mock(() => "deferred-value-1");
+    const factorySpy2 = mock(() => "deferred-value-2");
 
     container.provide(token.withFactory(factorySpy1));
     container.provide(token.withFactory(factorySpy2));
@@ -275,7 +275,7 @@ describe("deferred instantiation", () => {
     const container = new NodeContainer(params);
     const tokenA = new NodeToken<string>("TOKEN_A");
     const tokenB = new NodeToken<string>("TOKEN_B");
-    const factorySpy = vi.fn(() => "deferred-value");
+    const factorySpy = mock(() => "deferred-value");
 
     container.provide(tokenA.withFactory(factorySpy));
     container.provide({ provide: tokenB, alias: tokenA });

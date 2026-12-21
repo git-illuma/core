@@ -11,8 +11,7 @@ import type { ProtoNodeMulti, ProtoNodeSingle, ProtoNodeTransparent } from "./pr
 
 export type DependencyPool = Map<NodeBase<any>, TreeNode<any>>;
 export type InjectionPool =
-  | Map<NodeBase<any>, TreeNode<any>>
-  | WeakMap<NodeBase<any>, TreeNode<any>>;
+  Map<NodeBase<any>, TreeNode<any>> | WeakMap<NodeBase<any>, TreeNode<any>>;
 
 // Tree Nodes
 /** @internal */
@@ -254,7 +253,6 @@ export class TreeNodeSingle<T = any> extends FactoryNode<ProtoNodeSingle<T>> {
   constructor(proto: ProtoNodeSingle<T>) {
     super(proto);
     if (proto.token === Injector) {
-      // biome-ignore lint/style/noNonNullAssertion: Instantiate Injector immediately
       this._instance = proto.factory!() as unknown as T;
       this._resolved = true;
     }
@@ -584,9 +582,7 @@ export class TreeNodeMulti<T = any> {
 }
 
 export type TreeNode<T = any> =
-  | TreeNodeSingle<T>
-  | TreeNodeMulti<T>
-  | TreeNodeTransparent<T>;
+  TreeNodeSingle<T> | TreeNodeMulti<T> | TreeNodeTransparent<T>;
 
 /**
  * @internal

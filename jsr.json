@@ -25,10 +25,8 @@
       ".gitignore",
       ".swcrc",
       "tsconfig.json",
-      "biome.json",
       "CHANGELOG.md",
       "CONTRIBUTING.md",
-      "vitest.config.ts",
       "**/*.test.ts",
       "**/*.spec.ts"
     ]

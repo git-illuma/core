@@ -23,9 +23,7 @@ export function injectDefer<N>(
   ? V[]
   : N extends NodeToken<infer U>
     ? U | null
-    : N extends new (
-          ...args: any[]
-        ) => infer T
+    : N extends new (...args: any[]) => infer T
       ? T | null
       : never;
 export function injectDefer<N>(
@@ -35,9 +33,7 @@ export function injectDefer<N>(
   ? V[]
   : N extends NodeToken<infer U>
     ? U
-    : N extends new (
-          ...args: any
-        ) => infer T
+    : N extends new (...args: any) => infer T
       ? T
       : never;
 export function injectDefer<N extends NodeToken<unknown> | MultiNodeToken<unknown>>(
@@ -46,11 +42,8 @@ export function injectDefer<N extends NodeToken<unknown> | MultiNodeToken<unknow
 ): () => ExtractInjectedType<N>;
 export function injectDefer<
   N extends
-    | NodeToken<unknown>
-    | MultiNodeToken<unknown>
-    | (new (
-        ...args: any[]
-      ) => unknown) = NodeToken<unknown>,
+    NodeToken<unknown> | MultiNodeToken<unknown> | (new (...args: any[]) => unknown) =
+    NodeToken<unknown>,
 >(provider: N, options?: iNodeInjectorOptions) {
   const injector = nodeInject(Injector);
   const lifecycle = nodeInject(LifecycleRef);

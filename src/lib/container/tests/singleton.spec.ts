@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import {
   MultiNodeToken,
   makeInjectable,
@@ -17,7 +17,7 @@ describe("singletons", () => {
       const childB = new NodeContainer({ parent });
       const childC = new NodeContainer({ parent: childA });
 
-      const spy = vi.fn();
+      const spy = mock();
 
       @NodeInjectable({ singleton: true })
       class RootSingleton {
@@ -235,7 +235,7 @@ describe("singletons", () => {
       const child = new NodeContainer({ parent });
       const sibling = new NodeContainer({ parent });
 
-      const spy = vi.fn();
+      const spy = mock();
 
       class _SharedService {
         public readonly id = Math.random();
@@ -359,7 +359,7 @@ describe("singletons", () => {
 
   describe("instantiation", () => {
     it("should defer root singleton registration from child resolution until first injection", () => {
-      const ctorSpy = vi.fn();
+      const ctorSpy = mock();
       const parent = new NodeContainer({ instant: false });
       const child = new NodeContainer({ parent, instant: false });
 
@@ -388,7 +388,7 @@ describe("singletons", () => {
     });
 
     it("should instantiate singleton immediately when root is instant", () => {
-      const ctorSpy = vi.fn();
+      const ctorSpy = mock();
       const parent = new NodeContainer();
       const child = new NodeContainer({ parent });
 
