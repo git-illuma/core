@@ -1,27 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { MultiNodeToken, NodeToken, nodeInject } from "../api";
 import { NodeContainer } from "../container";
 
 describe("multi token result is a defensive copy (#7)", () => {
-  it.each([
-    true,
-    false,
-  ])("copies uneven inherited groups in order (instant: %s)", (instant) => {
-    const group = new MultiNodeToken<number>("inherited");
-    const root = new NodeContainer({ instant });
-    root.provide([group.withValue(1), group.withValue(2)]);
-    const mid = root.child({ instant });
-    mid.provide(group);
-    const leaf = mid.child({ instant });
-    leaf.provide([group.withValue(3), group.withValue(4), group.withValue(5)]);
-    root.bootstrap();
-    leaf.get(group).reverse();
-    expect(leaf.get(group)).toEqual([1, 2, 3, 4, 5]);
-    expect(leaf.get(group, { self: true })).toEqual([3, 4, 5]);
-    expect(leaf.get(group, { skipSelf: true })).toEqual([1, 2]);
-    expect(root.get(group)).toEqual([1, 2]);
-    root.destroy();
-  });
+  it.each([true, false])(
+    "copies uneven inherited groups in order (instant: %s)",
+    (instant) => {
+      const group = new MultiNodeToken<number>("inherited");
+      const root = new NodeContainer({ instant });
+      root.provide([group.withValue(1), group.withValue(2)]);
+      const mid = root.child({ instant });
+      mid.provide(group);
+      const leaf = mid.child({ instant });
+      leaf.provide([group.withValue(3), group.withValue(4), group.withValue(5)]);
+      root.bootstrap();
+      leaf.get(group).reverse();
+      expect(leaf.get(group)).toEqual([1, 2, 3, 4, 5]);
+      expect(leaf.get(group, { self: true })).toEqual([3, 4, 5]);
+      expect(leaf.get(group, { skipSelf: true })).toEqual([1, 2]);
+      expect(root.get(group)).toEqual([1, 2]);
+      root.destroy();
+    },
+  );
 
   it("mutating one consumer's array does not corrupt other consumers", () => {
     const M = new MultiNodeToken<number>("MR_SHARED");

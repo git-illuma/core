@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { Illuma } from "../../global";
 import { NodeContainer } from "../container";
 
@@ -6,16 +6,22 @@ function childHookCount(container: NodeContainer): number {
   return (container as any)._lifecycle._destroyChildCallbacks.size;
 }
 
-const gc = (globalThis as { gc?: () => void }).gc;
+// Keep the strong reference out of the async test frame during collection.
+function abandonedChild(parent: NodeContainer, weakParentLink: boolean) {
+  const child = new NodeContainer({ parent, weakParentLink });
+  child.bootstrap();
+  return new WeakRef(child);
+}
 
 /**
- * Yields long enough for V8 to run FinalizationRegistry callbacks, which are
+ * Yields long enough for Bun to run FinalizationRegistry callbacks, which are
  * scheduled on a separate task after a collection.
  */
 async function collect(): Promise<void> {
   for (let i = 0; i < 3; i++) {
-    gc?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Bun.sleep(1);
+    Bun.gc(true);
+    await Bun.sleep(1);
   }
 }
 
@@ -76,47 +82,31 @@ describe("weakParentLink", () => {
     expect(child.destroyed).toBe(true);
   });
 
-  it.runIf(gc)(
-    "lets an abandoned weakly linked child be collected, pruning the parent hook",
-    async () => {
-      const parent = new NodeContainer();
-      parent.bootstrap();
+  it("lets an abandoned weakly linked child be collected, pruning the parent hook", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
 
-      let ref!: WeakRef<NodeContainer>;
-      (() => {
-        const orphan = new NodeContainer({ parent, weakParentLink: true });
-        orphan.bootstrap();
-        ref = new WeakRef(orphan);
-      })();
+    const ref = abandonedChild(parent, true);
 
-      expect(childHookCount(parent)).toBe(1);
+    expect(childHookCount(parent)).toBe(1);
 
-      await collect();
+    await collect();
 
-      expect(ref.deref()).toBeUndefined();
-      expect(childHookCount(parent)).toBe(0);
-    },
-  );
+    expect(ref.deref()).toBeUndefined();
+    expect(childHookCount(parent)).toBe(0);
+  });
 
-  it.runIf(gc)(
-    "retains an abandoned child forever under the default strong link",
-    async () => {
-      const parent = new NodeContainer();
-      parent.bootstrap();
+  it("retains an abandoned child forever under the default strong link", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
 
-      let ref!: WeakRef<NodeContainer>;
-      (() => {
-        const orphan = new NodeContainer({ parent });
-        orphan.bootstrap();
-        ref = new WeakRef(orphan);
-      })();
+    const ref = abandonedChild(parent, false);
 
-      await collect();
+    await collect();
 
-      expect(ref.deref()).toBeDefined();
-      expect(childHookCount(parent)).toBe(1);
-    },
-  );
+    expect(ref.deref()).toBeDefined();
+    expect(childHookCount(parent)).toBe(1);
+  });
 });
 
 describe("child(options)", () => {
@@ -151,18 +141,21 @@ describe("child(options)", () => {
 });
 
 describe("weakParentLink on an engine that lacks the ES2021 primitives", () => {
+  const primitives = { WeakRef, FinalizationRegistry };
+  const containerId = require.resolve("../container");
+
   afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.resetModules();
+    Object.assign(globalThis, primitives);
+    delete require.cache[containerId];
     Illuma.setLogger(null);
   });
 
   async function withMissing(global: "WeakRef" | "FinalizationRegistry") {
-    vi.stubGlobal(global, undefined);
-    vi.resetModules();
+    Object.assign(globalThis, { [global]: undefined });
+    delete require.cache[containerId];
 
-    const warn = vi.fn();
-    Illuma.setLogger({ log: vi.fn(), warn, error: vi.fn() });
+    const warn = mock();
+    Illuma.setLogger({ log: mock(), warn, error: mock() });
 
     const { NodeContainer: Fresh } = await import("../container");
     return { Fresh, warn };

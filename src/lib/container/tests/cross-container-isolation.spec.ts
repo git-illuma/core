@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import { MultiNodeToken, NodeToken, nodeInject } from "../../api";
 import { Illuma } from "../../global";
 import type { iMiddleware } from "../../plugins/middlewares";

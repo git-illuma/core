@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "src/**"
+      - "bunfig.toml"
+      - "scripts/coverage-badge.ts"
 
     branches:
       - main
@@ -20,7 +22,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
       # Configure Git
       - name: Git configuration
         run: |
@@ -33,7 +35,7 @@ jobs:
 
       # Run tests
       - name: Test
-        run: bun test:badges
+        run: bun run test:badges
 
       # Commit changes
       - name: Commit coverage badge changes

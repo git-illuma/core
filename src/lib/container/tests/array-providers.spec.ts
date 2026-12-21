@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../../api";
 import { NodeContainer } from "../container";
 
@@ -136,7 +136,7 @@ describe("array providers", () => {
     container.bootstrap();
     const instanceA = container.get(ServiceA);
     const instanceB = container.get(ServiceB);
-    expect(instanceB).toBe(instanceA);
+    expect<ServiceA | ServiceB>(instanceB).toBe(instanceA);
     expect(instanceB.name).toBe("service-a");
   });
 

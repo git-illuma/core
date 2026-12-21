@@ -864,6 +864,18 @@ on their values. A synchronous helper is fine if both passes reach the lookup.
 For intentionally deferred resolution, use `injectDefer()`. Calling `nodeInject()`
 outside an active injection context is a separate error (`i501`).
 
+For example, validating configuration can throw when the scan supplies a
+placeholder. Read the optional dependency before running that validation.
+
+```typescript
+const factory = () => {
+  const config = nodeInject(CONFIG);
+  const metrics = nodeInject(METRICS, { optional: true });
+  validate(config);
+  return new Worker(config, metrics);
+};
+```
+
 ```typescript
 @NodeInjectable()
 class MyService {

@@ -1,12 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
+
+// A separate bundle shares globalThis with the original without replacing its modules.
+async function loadCopy(): Promise<typeof import("./index")> {
+  const { outputs } = await Bun.build({ entrypoints: [require.resolve("./index")] });
+  const url = URL.createObjectURL(outputs[0]);
+  try {
+    return await import(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 describe("Package Entrypoints", () => {
   describe("Main entrypoint (@illuma/core)", () => {
     it("shares parent resolution and lifecycle across independently loaded copies", async () => {
-      vi.resetModules();
       const a = await import("./index");
-      vi.resetModules();
-      const b = await import("./index");
+      const b = await loadCopy();
+      expect(b.NodeContainer).not.toBe(a.NodeContainer);
       const value = new a.NodeToken<number>("value");
       const all = new a.MultiNodeToken<number>("all");
       const result = new b.NodeToken<unknown>("result");
@@ -41,12 +51,11 @@ describe("Package Entrypoints", () => {
       const key = Symbol.for("@illuma/core/InjectionContext");
       const globals = globalThis as Record<symbol, unknown>;
       const previous = globals[key];
-      const legacy = { scanInto: vi.fn() };
+      const legacy = { scanInto: mock() };
       globals[key] = legacy;
       try {
-        vi.resetModules();
-        const core = await import("./index");
-        const cleanup = vi.fn();
+        const core = await loadCopy();
+        const cleanup = mock();
         const c = new core.NodeContainer();
         c.provide(
           new core.NodeToken<number>("test").withFactory(() => {
@@ -54,7 +63,7 @@ describe("Package Entrypoints", () => {
             return 1;
           }),
         );
-        expect(cleanup).toHaveBeenCalledOnce();
+        expect(cleanup).toHaveBeenCalledTimes(1);
         expect(legacy.scanInto).not.toHaveBeenCalled();
         c.destroy();
       } finally {
@@ -117,10 +126,8 @@ describe("Package Entrypoints", () => {
     });
 
     it("should share runtime singletons across separately evaluated entrypoints", async () => {
-      vi.resetModules();
-      const coreExports = await import("./index");
+      const coreExports = await loadCopy();
 
-      vi.resetModules();
       const testkitExports = await import("./testkit");
 
       const token = new coreExports.NodeToken<string>("TOKEN");

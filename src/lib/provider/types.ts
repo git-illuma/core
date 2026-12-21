@@ -97,10 +97,7 @@ export type iNodeProvider<T> =
  * @template T - The type of value being provided
  */
 export type Provider<T = unknown> =
-  | NodeBase<T>
-  | iNodeProvider<T>
-  | Ctor<T>
-  | Provider<unknown>[];
+  NodeBase<T> | iNodeProvider<T> | Ctor<T> | Provider<unknown>[];
 
 export type ImplementationShape<T = unknown> =
   | Omit<iNodeValueProvider<T>, "provide">

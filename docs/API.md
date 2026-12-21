@@ -292,7 +292,7 @@ function nodeInject<T>(
 | Parameter          | Type       | Description                              |
 | ------------------ | ---------- | ---------------------------------------- |
 | `token`            | `Token<T>` | The token or class to inject             |
-| `options.optional` | `boolean`  | If `true`, returns `null` when not found |
+| `options.optional` | `boolean`  | A missing single provider yields `null`. Untracked factory reads still raise `i500`. |
 | `options.self`     | `boolean`  | Limit check to only the current container |
 | `options.skipSelf` | `boolean`  | Skip current container and check parent  |
 
@@ -420,6 +420,11 @@ class FactoryService {
 ## LifecycleRef
 
 Token for accessing the container lifecycle events to perform cleanup tasks.
+
+If a lazy factory, late singleton or `produce()` throws synchronously, Illuma
+destroys children created by that attempt and runs its active cleanup hooks
+in reverse registration order before propagating the original error. A
+successful nested `get()` keeps its own hooks until the container is destroyed.
 
 ### Methods
 

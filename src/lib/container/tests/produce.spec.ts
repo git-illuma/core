@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../../api";
 import { InjectionError } from "../../errors";
 import { NodeContainer } from "../container";
@@ -194,7 +194,7 @@ describe("produce", () => {
   it("should work with token-based dependencies", () => {
     const container = new NodeContainer();
     const configToken = new NodeToken<{ apiKey: string }>("Config");
-    const loggerToken = new NodeToken<{ log: (msg: string) => void }>("Logger");
+    const loggerToken = new NodeToken<{ log: (msg: string) => string }>("Logger");
 
     @NodeInjectable()
     class RuntimeClass {

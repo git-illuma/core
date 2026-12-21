@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, NodeToken, nodeInject } from "../api";
 import { InjectionError } from "../errors";
 import { ProtoNodeMulti, ProtoNodeSingle } from "./proto";
@@ -154,7 +154,7 @@ describe("resolveTreeNode", () => {
     const upstreamNode = new TreeNodeSingle(
       new ProtoNodeSingle(new NodeToken("upstream"), () => "upstream"),
     );
-    const upstreamGetter = vi.fn().mockReturnValue(upstreamNode);
+    const upstreamGetter = mock().mockReturnValue(upstreamNode);
 
     const node = resolveTreeNode(proto, cache, singleNodes, multiNodes, upstreamGetter);
 
@@ -190,7 +190,7 @@ describe("resolveTreeNode", () => {
     const multiNodes = new Map([[token, proto]]);
 
     const upstreamNode = new TreeNodeMulti(new ProtoNodeMulti(token));
-    const upstreamGetter = vi.fn().mockReturnValue(upstreamNode);
+    const upstreamGetter = mock().mockReturnValue(upstreamNode);
 
     const node = resolveTreeNode(proto, cache, singleNodes, multiNodes, upstreamGetter);
     expect(node).toBeInstanceOf(TreeNodeMulti);
@@ -282,7 +282,7 @@ describe("resolveTreeNode", () => {
     const token = new MultiNodeToken<string>("multi");
     const proto = new ProtoNodeMulti(token);
     const upstreamNode = new TreeNodeSingle(new ProtoNodeSingle(new NodeToken("single")));
-    const upstreamGetter = vi.fn().mockReturnValue(upstreamNode);
+    const upstreamGetter = mock().mockReturnValue(upstreamNode);
 
     const cache = new Map();
     const singleNodes = new Map();

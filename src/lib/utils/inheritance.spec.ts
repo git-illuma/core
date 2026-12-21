@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../api";
 import { LifecycleRef, NodeContainer } from "../container";
 import { InjectionError } from "../errors";
@@ -124,10 +124,10 @@ describe("injectAsync", () => {
 
     parent.destroy();
 
-    expect(() => parentService.getService()).toThrowError(
+    expect(() => parentService.getService()).toThrow(
       "Container has been already destroyed",
     );
-    expect(() => parentService.getServiceNoCache()).toThrowError(
+    expect(() => parentService.getServiceNoCache()).toThrow(
       "Container has been already destroyed",
     );
   });
@@ -623,7 +623,7 @@ describe("injectEntryAsync", () => {
 
   it("should reproduce ASYNC_INJECTION.md example", async () => {
     const parent = new NodeContainer();
-    const logSpy = vi.fn();
+    const logSpy = mock();
 
     @NodeInjectable()
     class Logger {
@@ -772,7 +772,7 @@ describe("async injection failure handling (#5 / #29)", () => {
       config: [token.withValue(1), token.withValue(2)],
       withCache,
     });
-    const destroy = vi.spyOn(NodeContainer.prototype, "destroy");
+    const destroy = spyOn(NodeContainer.prototype, "destroy");
     try {
       for (let i = 0; i < 3; i++) expect(load).toThrow(InjectionError);
       expect(destroy).toHaveBeenCalledTimes(3);
@@ -787,10 +787,10 @@ describe("async injection failure handling (#5 / #29)", () => {
     const parent = new NodeContainer();
     parent.bootstrap();
     const failed = new Error("bootstrap hook");
-    const cleanup = vi.fn(() => {
+    const cleanup = mock(() => {
       throw new Error("cleanup");
     });
-    const reporter = vi.spyOn(Illuma.logger, "error").mockImplementation(() => {
+    const reporter = spyOn(Illuma.logger, "error").mockImplementation(() => {
       throw new Error("reporter");
     });
     const token = new NodeToken<number>("failing child");
@@ -810,8 +810,8 @@ describe("async injection failure handling (#5 / #29)", () => {
     try {
       await expect(load()).rejects.toBe(failed);
       parent.destroy();
-      expect(cleanup).toHaveBeenCalledOnce();
-      expect(reporter).toHaveBeenCalledOnce();
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(reporter).toHaveBeenCalledTimes(1);
     } finally {
       reporter.mockRestore();
     }

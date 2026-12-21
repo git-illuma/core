@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { NodeContainer } from "../container/container";
 import { now } from "./clock";
 
 describe("now()", () => {
+  const original = globalThis.performance;
+
   afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.resetModules();
+    globalThis.performance = original;
   });
 
   it("reports a time", () => {
@@ -13,30 +14,24 @@ describe("now()", () => {
     expect(now()).toBeGreaterThan(0);
   });
 
-  it("falls back to Date.now() on an engine without `performance`", async () => {
-    vi.stubGlobal("performance", undefined);
-    vi.resetModules();
+  it("falls back to Date.now() on an engine without `performance`", () => {
+    Object.assign(globalThis, { performance: undefined });
 
-    const { now: fresh } = await import("./clock");
-
-    expect(typeof fresh()).toBe("number");
-    expect(fresh()).toBeGreaterThan(0);
+    expect(typeof now()).toBe("number");
+    expect(now()).toBeGreaterThan(0);
   });
 
-  it("lets a container bootstrap without the `performance` global", async () => {
-    vi.stubGlobal("performance", undefined);
-    vi.resetModules();
+  it("lets a container bootstrap without the `performance` global", () => {
+    Object.assign(globalThis, { performance: undefined });
 
-    const { NodeContainer: Fresh } = await import("../container/container");
-
-    const container = new Fresh({ measurePerformance: true });
+    const container = new NodeContainer({ measurePerformance: true });
     expect(() => container.bootstrap()).not.toThrow();
     expect(container.bootstrapped).toBe(true);
   });
 
   it("still uses `performance` when the engine provides it", () => {
-    const spy = vi.fn(() => 123.5);
-    vi.stubGlobal("performance", { now: spy });
+    const spy = mock(() => 123.5);
+    Object.assign(globalThis, { performance: { now: spy } });
 
     const container = new NodeContainer();
     container.bootstrap();

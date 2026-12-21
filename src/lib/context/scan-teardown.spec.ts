@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { makeInjectable } from "../api/decorator";
 import { nodeInject } from "../api/injection";
 import { NodeToken } from "../api/token";
@@ -67,8 +67,8 @@ describe("teardown registered while a factory is being scanned", () => {
   });
 
   it("survives a teardown hook that throws, and says so", () => {
-    const error = vi.fn();
-    Illuma.setLogger({ log: vi.fn(), warn: vi.fn(), error });
+    const error = mock();
+    Illuma.setLogger({ log: mock(), warn: mock(), error });
 
     const TOKEN = new NodeToken<string>("scan-teardown-throws");
 

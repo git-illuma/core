@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { MultiNodeToken, NodeToken, nodeInject } from "../../api";
 import { createTestFactory } from "../../testkit/helpers";
 import { injectDefer } from "../../utils/defer";
