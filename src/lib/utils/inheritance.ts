@@ -1,6 +1,7 @@
 import { nodeInject } from "../api/injection";
 import type { MultiNodeToken, NodeToken } from "../api/token";
 import { extractToken } from "../api/token-utils";
+import type { ExtractInjectedType } from "../api/types";
 import { NodeContainer } from "../container";
 import { LifecycleRef } from "../container/lifecycle";
 import { InjectionError } from "../errors";
@@ -71,10 +72,18 @@ export function injectGroupAsync(
  * @note
  * `injectAsync` should be called within an injection context where the parent container is accessible.
  *
- * @template T - The type of value being injected
+ * @template N - The token or constructor returned by the factory
  * @param fn - A function that returns a token, constructor, or a promise resolving to one
  * @returns A function that returns a promise resolving to the injected instance(s)
  */
+export function injectAsync<
+  N extends NodeToken<unknown> | MultiNodeToken<unknown> | Ctor<unknown>,
+>(
+  fn: MaybeAsyncFactory<N>,
+  opts?: iInjectionOptions,
+): () => Promise<N extends Ctor<infer T> ? T : ExtractInjectedType<N>>;
+// Infer the whole token above before Promise.then() can pick up the first
+// overload's contextual type. Keep explicit injectAsync<Value>(...) calls valid.
 export function injectAsync<T>(
   fn: MaybeAsyncFactory<MultiNodeToken<T>>,
   opts?: iInjectionOptions,

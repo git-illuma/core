@@ -11,6 +11,41 @@ describe("injectAsync", () => {
     );
   });
 
+  it("infers classes and tokens selected by a lazy module's then callback", async () => {
+    @NodeInjectable()
+    class Service {
+      readonly value = 42;
+    }
+
+    const single = new NodeToken<string>("single", { factory: () => "ok" });
+    const multi = new MultiNodeToken<number>("multi");
+    const load = () => Promise.resolve({ Service, single, multi });
+    const parent = new NodeContainer();
+    parent.bootstrap();
+
+    const getters = parent.produce(() => {
+      // A typed getter must not contextually type the factory as a multi token.
+      const service: () => Promise<Service> = injectAsync(() =>
+        load().then((m) => m.Service),
+      );
+      const one = injectAsync(() => load().then((m) => m.single));
+      const many = injectAsync(() => load().then((m) => m.multi), {
+        config: [multi.withValue(1), multi.withValue(2)],
+      });
+      one satisfies () => Promise<string>;
+      many satisfies () => Promise<number[]>;
+      injectAsync<Service>(() => Service) satisfies typeof service;
+      injectAsync<string>(() => single) satisfies typeof one;
+      injectAsync<number>(() => multi) satisfies typeof many;
+      return { service, one, many };
+    });
+
+    expect(await getters.service()).toBeInstanceOf(Service);
+    expect(await getters.one()).toBe("ok");
+    expect(await getters.many()).toEqual([1, 2]);
+    parent.destroy();
+  });
+
   it("should inject class dependency", async () => {
     const parent = new NodeContainer();
 
