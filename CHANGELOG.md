@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Fixed
-- `injectAsync` infers the selected class, single token or multi token from
-  `import(...).then(...)` without a return type annotation on the factory.
+- `injectAsync` now handles classes, single tokens and multi tokens selected
+  with `import(...).then(...)` whether the value type is inferred or supplied
+  explicitly as `injectAsync<T>`.
 - An optional or multi injection skipped by the factory scan now raises `i500`
   when executed. A scanned dependency with no provider still returns `null`
   (optional) or `[]` (multi). Required dependencies still fail at bootstrap.

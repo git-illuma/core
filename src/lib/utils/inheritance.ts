@@ -10,11 +10,15 @@ import { Injector } from "./injector";
 
 type MaybeAsyncFactory<T> = () => T | Promise<T>;
 
-// Promise.then() defaults its rejection result to never. During inference keep
-// that branch empty instead of adding MultiNodeToken<never> to a class or
-// single-token export. The next overload still accepts real multi tokens of
-// never and generic T, for which this conditional may be unresolved.
-type InferredMultiToken<T> = [T] extends [never] ? never : MultiNodeToken<T>;
+// TypeScript uses the first overload to contextually type import().then(...).
+// Inferring through Promise's methods leaks the multi token into then's unused
+// rejection branch. Give inference zero-argument signatures to match last,
+// while keeping the full Promise<T> constraint for checking the actual loader.
+type LoaderPromise<T> = Promise<T> & {
+  then(): unknown;
+  catch(): unknown;
+  finally?(): unknown;
+};
 
 interface iInjectionOptions {
   /**
@@ -83,11 +87,7 @@ export function injectGroupAsync(
  * @returns A function that returns a promise resolving to the injected instance(s)
  */
 export function injectAsync<T>(
-  fn: MaybeAsyncFactory<InferredMultiToken<T>>,
-  opts?: iInjectionOptions,
-): () => Promise<T[]>;
-export function injectAsync<T>(
-  fn: MaybeAsyncFactory<MultiNodeToken<T>>,
+  fn: () => MultiNodeToken<T> | LoaderPromise<MultiNodeToken<T>>,
   opts?: iInjectionOptions,
 ): () => Promise<T[]>;
 export function injectAsync<T>(

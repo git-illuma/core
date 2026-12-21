@@ -32,17 +32,31 @@ describe("injectAsync", () => {
       const many = injectAsync(() => load().then((m) => m.multi), {
         config: [multi.withValue(1), multi.withValue(2)],
       });
+      const explicit: () => Promise<Service> = injectAsync<Service>(() =>
+        load().then((m) => m.Service),
+      );
+      const explicitOne = injectAsync<string>(() => load().then((m) => m.single));
+      const explicitMany = injectAsync<number>(() => load().then((m) => m.multi), {
+        config: [multi.withValue(3)],
+      });
       one satisfies () => Promise<string>;
       many satisfies () => Promise<number[]>;
+      explicitOne satisfies typeof one;
+      explicitMany satisfies typeof many;
+      // @ts-expect-error A selected token must still provide the requested value.
+      injectAsync<number>(() => load().then((m) => m.single));
       injectAsync<Service>(() => Service) satisfies typeof service;
       injectAsync<string>(() => single) satisfies typeof one;
       injectAsync<number>(() => multi) satisfies typeof many;
-      return { service, one, many };
+      return { service, one, many, explicit, explicitOne, explicitMany };
     });
 
     expect(await getters.service()).toBeInstanceOf(Service);
     expect(await getters.one()).toBe("ok");
     expect(await getters.many()).toEqual([1, 2]);
+    expect(await getters.explicit()).toBeInstanceOf(Service);
+    expect(await getters.explicitOne()).toBe("ok");
+    expect(await getters.explicitMany()).toEqual([3]);
     parent.destroy();
   });
 
@@ -55,6 +69,10 @@ describe("injectAsync", () => {
       const asyncGroup: () => Promise<string[]> = injectAsync(
         async () => new MultiNodeToken("async"),
       );
+      const explicitGroup = injectAsync<string>(
+        async () => new MultiNodeToken("explicit"),
+      );
+      explicitGroup satisfies typeof asyncGroup;
       const single = new NodeToken<string>("single", { factory: () => "ok" });
       const multi = new MultiNodeToken<number>("multi");
       const one = injectAsync<any>(() => single);
