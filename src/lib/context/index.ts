@@ -1,2 +1,2 @@
-export * from "./context";
+export { InjectionContext } from "./context";
 export * from "./types";

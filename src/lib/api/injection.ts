@@ -1,4 +1,4 @@
-import { InjectionContext } from "../context/context";
+import { InjectionContext, shouldRecordInjection } from "../context/context";
 import { InjectionError } from "../errors";
 import type { Token } from "../provider/types";
 import { SHAPE_SHIFTER } from "./proxy";
@@ -78,18 +78,17 @@ export function nodeInject<
     throw InjectionError.conflictingStrategies(token);
   }
 
-  InjectionContext.addDep({
-    token,
-    optional: options?.optional ?? false,
-    self: options?.self ?? false,
-    skipSelf: options?.skipSelf ?? false,
-  });
-
-  if (InjectionContext.injector) {
-    return InjectionContext.injector(token, options);
+  if (shouldRecordInjection()) {
+    InjectionContext.addDep({
+      token,
+      optional: options?.optional ?? false,
+      self: options?.self ?? false,
+      skipSelf: options?.skipSelf ?? false,
+    });
   }
 
-  return SHAPE_SHIFTER;
+  const injector = InjectionContext.injector;
+  return injector ? injector(token, options) : SHAPE_SHIFTER;
 }
 
 /**

@@ -4,6 +4,7 @@ import { extractToken } from "../api/token-utils";
 import { NodeContainer } from "../container";
 import { LifecycleRef } from "../container/lifecycle";
 import { InjectionError } from "../errors";
+import { Illuma } from "../global/global";
 import type { Ctor, Provider, Token } from "../provider/types";
 import type { iInjector } from "./injector";
 import { Injector } from "./injector";
@@ -154,41 +155,43 @@ function createSubContainerCache<T>(
     : nodeInject(LifecycleRef);
   const withCache = opts?.withCache ?? true;
 
-  const factory = (): Promise<T> => {
-    const subContainer = new NodeContainer({ parent });
-    if (opts?.config) subContainer.provide(opts.config);
-    // Tear down the sub-container if the async build rejects, so repeated
-    // attempts don't accumulate dead scopes on the parent's lifecycle.
-    return factoryFn(subContainer).catch((err) => {
-      if (!subContainer.destroyed) subContainer.destroy();
-      throw err;
-    });
-  };
-
-  if (!withCache) {
-    return () => {
-      if (lifecycle.destroyed) throw InjectionError.destroyed();
-      return factory();
-    };
-  }
-
-  // No beforeDestroy hook clears this cache: the getter already refuses to
-  // resolve once the parent is destroyed, and a per-call hook on the shared
-  // lifecycle would leak one callback per produce()d instance.
   let cache: Promise<T> | null = null;
 
   return () => {
     if (lifecycle.destroyed) throw InjectionError.destroyed();
     if (cache) return cache;
 
-    const pending = factory();
-    cache = pending;
-    // Evict a rejected attempt so a later call retries with a fresh sub-container
-    // instead of replaying the cached rejection. This also marks the promise as
-    // handled, so a fire-and-forget rejection isn't reported as unhandled.
+    const subContainer = new NodeContainer({ parent });
+    let pending: Promise<T>;
+    try {
+      if (opts?.config) subContainer.provide(opts.config);
+      pending = factoryFn(subContainer);
+    } catch (err) {
+      // The parent already holds a destroy hook, even if config threw synchronously.
+      disposeFailedChild(subContainer);
+      throw err;
+    }
+
+    if (withCache) cache = pending;
+    // Observe rejection without chaining a pass-through promise on success.
     pending.catch(() => {
       if (cache === pending) cache = null;
+      disposeFailedChild(subContainer);
     });
-    return cache;
+    return pending;
   };
+}
+
+function disposeFailedChild(child: NodeContainer): void {
+  if (child.destroyed) return;
+  try {
+    child.destroy();
+  } catch (error) {
+    // Never replace the build error or reject the detached cleanup promise.
+    try {
+      Illuma.logger.error("[Illuma] Failed to clean up async child", error);
+    } catch {
+      // Custom loggers may throw.
+    }
+  }
 }

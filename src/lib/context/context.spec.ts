@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NodeToken } from "../api";
+import { NodeToken, nodeInject } from "../api";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global";
 import type { iContextScanner } from "../plugins/context/types";
@@ -131,6 +131,28 @@ describe("InjectionContext", () => {
   });
 
   describe("instantiate", () => {
+    it("keeps nested scans and explicit reports independent of runtime injections", () => {
+      const token = new NodeToken<number>("nested");
+      const add = vi.spyOn(InjectionContext, "addDep");
+      try {
+        InjectionContext.open(() => 1);
+        nodeInject(token);
+        InjectionContext.instantiate(
+          () => {
+            expect(nodeInject(token)).toBe(2);
+            expect(InjectionContext.scan(() => nodeInject(token)).size).toBe(1);
+            expect(nodeInject(token)).toBe(2);
+          },
+          () => 2,
+        );
+        expect(nodeInject(token)).toBe(1);
+        expect(InjectionContext.closeAndReport().size).toBe(2);
+        expect(add).toHaveBeenCalledTimes(3);
+      } finally {
+        add.mockRestore();
+      }
+    });
+
     it("should instantiate factory with injector and return result", () => {
       const mockInjector = vi.fn();
       const factory = () => "result";

@@ -9,7 +9,7 @@ import type { iInjectionNode } from "./types";
 interface iInjectionContextFrame {
   contextOpen: boolean;
   injector: InjectorFn | null;
-  calls: Set<iInjectionNode<any>>;
+  calls: Set<iInjectionNode<any>> & { runtime?: boolean };
 }
 
 interface iInjectionContextState extends iInjectionContextFrame {
@@ -125,11 +125,13 @@ abstract class InjectionContextBase {
     // shape-shifter meant the documented `beforeDestroy` escape hatch silently
     // registered nothing, so even correct code could not undo it. Hand out a
     // scratch lifecycle instead; every other token stays a shape-shifter.
-    const scratch = new LifecycleRefImpl();
+    let scratch: LifecycleRefImpl | undefined;
 
-    InjectionContextBase.open((token) =>
-      token === LifecycleRef ? scratch : SHAPE_SHIFTER,
-    );
+    InjectionContextBase.open((token) => {
+      if (token !== LifecycleRef) return SHAPE_SHIFTER;
+      scratch ??= new LifecycleRefImpl();
+      return scratch;
+    });
     const baseDepth = injectionContextState.stack.length;
 
     // close() must run on every path: a throwing context scanner would
@@ -169,7 +171,7 @@ abstract class InjectionContextBase {
       // teardown has to run now: nothing will ever be able to run it later.
       // Closed first, so a hook that injects sees the outer context restored.
       try {
-        scratch.destroy();
+        scratch?.destroy();
       } catch (err) {
         Illuma.logger.error(
           "[Illuma] A teardown hook registered during a dependency scan threw:",
@@ -201,6 +203,10 @@ abstract class InjectionContextBase {
    */
   public static instantiate<T>(factory: () => T, injector: InjectorFn): T {
     InjectionContextBase.open(injector);
+    // Only scans and explicit open()/closeAndReport() consume the records.
+    // Keep the flag on the frame's set so even older bundles restore it when
+    // popping a nested context. Their addDep still sees a normal Set.
+    injectionContextState.calls.runtime = true;
 
     try {
       return factory();
@@ -262,3 +268,8 @@ abstract class InjectionContextBase {
  * ```
  */
 export const InjectionContext: typeof InjectionContextBase = InjectionContextBase;
+
+/** @internal */
+export function shouldRecordInjection(): boolean {
+  return !injectionContextState.calls.runtime;
+}

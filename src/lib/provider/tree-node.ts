@@ -124,19 +124,19 @@ class HomeBinding {
 abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
   constructor(public readonly proto: P) {}
 
-  private readonly _transparentMap: Map<NodeBase<any>, TreeNodeTransparent> = new Map();
+  private _transparentMap?: Map<NodeBase<any>, TreeNodeTransparent>;
   protected readonly _transparentList: TreeNodeTransparent[] = [];
-  private readonly _transparentIndex = new Map<NodeBase<any>, number>();
+  private _transparentIndex?: Map<NodeBase<any>, number>;
 
-  private readonly _deps: DependencyPool = new Map();
+  private _deps?: DependencyPool;
   protected readonly _depsList: TreeNode<any>[] = [];
-  private readonly _depsIndex = new Map<NodeBase<any>, number>();
-  protected readonly _depsTokens: Set<NodeBase<any>> = new Set();
+  private _depsIndex?: Map<NodeBase<any>, number>;
+  protected _depsTokens?: Set<NodeBase<any>>;
 
   private _selfDeps?: DependencyPool;
-  private readonly _skipSelfDeps: DependencyPool = new Map();
+  private _skipSelfDeps?: DependencyPool;
   protected readonly _skipSelfList: TreeNode<any>[] = [];
-  private readonly _skipSelfIndex = new Map<NodeBase<any>, number>();
+  private _skipSelfIndex?: Map<NodeBase<any>, number>;
 
   protected readonly _retriever = (
     token: NodeBase<any>,
@@ -148,7 +148,7 @@ abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
     const dep = deps?.get(token);
     if (dep) return readNodeInstance(dep, self);
 
-    const transparent = this._transparentMap.get(token);
+    const transparent = this._transparentMap?.get(token);
     if (transparent) return transparent.instance;
 
     // Only a *scanned* miss means "no provider". A different runtime branch
@@ -169,30 +169,41 @@ abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
   };
 
   public addDependency(node: TreeNode<any>, options?: iNodeInjectorOptions): void {
+    let token: NodeBase<any>;
     if (node instanceof TreeNodeTransparent) {
-      const token = node.proto.parent.token;
+      token = node.proto.parent.token;
+      this._transparentMap ??= new Map();
       const existing = this._transparentMap.get(token);
       if (existing === node) return;
       if (existing) existing.allocations--;
 
       this._transparentMap.set(token, node);
+      this._transparentIndex ??= new Map();
       upsertIndexedDependency(token, node, this._transparentIndex, this._transparentList);
-
-      this._depsTokens.add(token);
     } else {
-      const token = node.proto.token;
-      const skipSelf = options?.skipSelf;
-      let deps = skipSelf ? this._skipSelfDeps : this._deps;
-      if (options?.self) {
-        if (!this._selfDeps) this._selfDeps = new Map();
-        deps = this._selfDeps;
-      }
-      const index = skipSelf ? this._skipSelfIndex : this._depsIndex;
-      const list = skipSelf ? this._skipSelfList : this._depsList;
-
+      token = node.proto.token;
+      let index: Map<NodeBase<any>, number>;
+      let list: TreeNode<any>[];
       // A local provider can serve both plain and self reads. Keep their
       // lookup slots distinct but visit and count the dependency only once.
-      deps.set(token, node);
+      if (options?.skipSelf) {
+        this._skipSelfDeps ??= new Map();
+        this._skipSelfDeps.set(token, node);
+        this._skipSelfIndex ??= new Map();
+        index = this._skipSelfIndex;
+        list = this._skipSelfList;
+      } else {
+        if (options?.self) {
+          this._selfDeps ??= new Map();
+          this._selfDeps.set(token, node);
+        } else {
+          this._deps ??= new Map();
+          this._deps.set(token, node);
+        }
+        this._depsIndex ??= new Map();
+        index = this._depsIndex;
+        list = this._depsList;
+      }
       const position = index.get(token);
       if (position !== undefined) {
         const existing = list[position];
@@ -200,10 +211,10 @@ abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
         existing.allocations--;
       }
       upsertIndexedDependency(token, node, index, list);
-
-      this._depsTokens.add(token);
     }
 
+    this._depsTokens ??= new Set();
+    this._depsTokens.add(token);
     node.allocations++;
   }
 }
@@ -275,6 +286,9 @@ export class TreeNodeSingle<T = any> extends FactoryNode<ProtoNodeSingle<T>> {
   }
 
   public instantiate(pool?: InjectionPool, root?: TreeRootNode): void {
+    // A lazy lookup in the owning pool already has this exact node registered.
+    if (this._resolved && this._collected && pool && pool === this._home.poolFor())
+      return;
     this._home.capture(pool, root);
     const homePool = this._home.poolFor(pool);
     const homeRoot = this._home.rootFor(root);
@@ -463,8 +477,19 @@ export class TreeNodeMulti<T = any> {
    * corrupt the shared member list seen by others.
    */
   public get instance(): T[] {
-    if (this._inherited) return [...this._inherited.instance, ...this._members];
-    return [...this._members];
+    if (!this._inherited) return [...this._members];
+    // Fill one defensive copy from the end, preserving ancestor-first order.
+    let size = 0;
+    for (let node: TreeNodeMulti<T> | null = this; node; node = node._inherited) {
+      size += node._members.length;
+    }
+    const result = new Array<T>(size);
+    for (let node: TreeNodeMulti<T> | null = this; node; node = node._inherited) {
+      const members = node._members;
+      size -= members.length;
+      for (let i = 0; i < members.length; i++) result[size + i] = members[i];
+    }
+    return result;
   }
 
   /**

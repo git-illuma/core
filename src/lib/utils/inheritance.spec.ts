@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../api";
-import { NodeContainer } from "../container";
+import { LifecycleRef, NodeContainer } from "../container";
 import { InjectionError } from "../errors";
+import { Illuma } from "../global";
 import { injectAsync, injectEntryAsync, injectGroupAsync } from "./inheritance";
+import { Injector } from "./injector";
 
 describe("injectAsync", () => {
   it("should throw when called outside injection context", () => {
@@ -667,6 +669,75 @@ describe("injectEntryAsync", () => {
 });
 
 describe("async injection failure handling (#5 / #29)", () => {
+  it.each([true, false])("detaches on config error (cache: %s)", (withCache) => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const token = new NodeToken<number>("duplicate");
+    const load = injectGroupAsync(() => [], {
+      injector: parent.get(Injector),
+      config: [token.withValue(1), token.withValue(2)],
+      withCache,
+    });
+    const destroy = vi.spyOn(NodeContainer.prototype, "destroy");
+    try {
+      for (let i = 0; i < 3; i++) expect(load).toThrow(InjectionError);
+      expect(destroy).toHaveBeenCalledTimes(3);
+      parent.destroy();
+      expect(destroy).toHaveBeenCalledTimes(4);
+    } finally {
+      destroy.mockRestore();
+    }
+  });
+
+  it("preserves the loader error even if cleanup and its logger throw", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const failed = new Error("bootstrap hook");
+    const cleanup = vi.fn(() => {
+      throw new Error("cleanup");
+    });
+    const reporter = vi.spyOn(Illuma.logger, "error").mockImplementation(() => {
+      throw new Error("reporter");
+    });
+    const token = new NodeToken<number>("failing child");
+    const load = injectGroupAsync(
+      () => [
+        token.withFactory(() => {
+          const lifecycle = nodeInject(LifecycleRef);
+          lifecycle.afterBootstrap(() => {
+            lifecycle.beforeDestroy(cleanup);
+            throw failed;
+          });
+          return 1;
+        }),
+      ],
+      { injector: parent.get(Injector), withCache: false },
+    );
+    try {
+      await expect(load()).rejects.toBe(failed);
+      parent.destroy();
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(reporter).toHaveBeenCalledOnce();
+    } finally {
+      reporter.mockRestore();
+    }
+  });
+
+  it("shares the in-flight promise and resumes after the loader's own await", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const load = injectGroupAsync(() => [], { injector: parent.get(Injector) });
+    const pending = load();
+    expect(load()).toBe(pending);
+    const order: string[] = [];
+    const resolved = pending.then(() => order.push("ready"));
+    queueMicrotask(() => queueMicrotask(() => order.push("checkpoint")));
+    await resolved;
+    expect(order).toEqual(["ready", "checkpoint"]);
+    expect(load()).toBe(pending);
+    parent.destroy();
+  });
+
   it("evicts a cached rejection so a later call retries with a fresh attempt (#5)", async () => {
     const parent = new NodeContainer();
 
