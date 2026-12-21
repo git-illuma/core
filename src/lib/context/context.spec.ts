@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { NodeToken } from "../api";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global";
@@ -13,7 +13,7 @@ describe("InjectionContext", () => {
 
   describe("open", () => {
     it("should open context with injector", () => {
-      const mockInjector = vi.fn();
+      const mockInjector = mock();
       InjectionContext.open(mockInjector);
 
       expect(InjectionContext.contextOpen).toBe(true);
@@ -33,7 +33,7 @@ describe("InjectionContext", () => {
 
   describe("close", () => {
     it("should close context and reset state", () => {
-      const mockInjector = vi.fn();
+      const mockInjector = mock();
       const token = new NodeToken("test");
 
       InjectionContext.open(mockInjector);
@@ -42,7 +42,6 @@ describe("InjectionContext", () => {
 
       expect(InjectionContext.contextOpen).toBe(false);
       expect(InjectionContext.injector).toBeNull();
-      // biome-ignore lint/complexity/useLiteralKeys: Checking against original set ref
       expect(InjectionContext["_calls"].size).toBe(0);
     });
   });
@@ -64,7 +63,6 @@ describe("InjectionContext", () => {
 
       expect(calls.size).toBe(1);
       expect(calls.has(node)).toBe(true);
-      // biome-ignore lint/complexity/useLiteralKeys: Checking against original set ref
       expect(calls).not.toBe(InjectionContext["_calls"]);
     });
 
@@ -112,7 +110,6 @@ describe("InjectionContext", () => {
       const factory = () => {
         InjectionContext.addDep(node);
         throw new Error("Factory error");
-        // biome-ignore lint/correctness/noUnreachable: Obvious example
         InjectionContext.addDep(node2);
       };
 
@@ -132,7 +129,7 @@ describe("InjectionContext", () => {
 
   describe("instantiate", () => {
     it("should instantiate factory with injector and return result", () => {
-      const mockInjector = vi.fn();
+      const mockInjector = mock();
       const factory = () => "result";
 
       const result = InjectionContext.instantiate(factory, mockInjector);
@@ -142,7 +139,7 @@ describe("InjectionContext", () => {
     });
 
     it("should make injector available during factory execution", () => {
-      const mockInjector = vi.fn();
+      const mockInjector = mock();
       let injectorDuringExecution: unknown = null;
 
       const factory = () => {
@@ -156,7 +153,7 @@ describe("InjectionContext", () => {
     });
 
     it("should close context even if factory throws", () => {
-      const mockInjector = vi.fn();
+      const mockInjector = mock();
       const factory = () => {
         throw new Error("Factory error");
       };

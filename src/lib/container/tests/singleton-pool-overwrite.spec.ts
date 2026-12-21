@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import {
   injectDefer,
   MultiNodeToken,
@@ -226,9 +226,8 @@ describe("singleton root-pool overwrite (2.3.0 regression)", () => {
     child.provide([PLUGINS.withAlias(Catalog), PLUGINS.withValue({ state: -1 })]);
     child.bootstrap();
 
-    const viaPlugins = child.get(PLUGINS).find((p) => p.state === 0);
-    // biome-ignore lint/style/noNonNullAssertion: the aliased entry is present
-    viaPlugins!.state = 99;
+    const viaPlugins = child.get(PLUGINS).find((p) => p.state === 0)!;
+    viaPlugins.state = 99;
 
     expect(child.get(Catalog)).toBe(viaPlugins);
     expect(parent.get(Catalog)).toBe(viaPlugins);

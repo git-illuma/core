@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { InjectionError } from "../errors";
 import { NodeContainer } from "./container";
 import { LifecycleRefImpl } from "./lifecycle";
@@ -85,6 +85,6 @@ describe("LifecycleRefImpl", () => {
   it("should throw an error when destroy is called twice", () => {
     const lifecycle = new LifecycleRefImpl();
     lifecycle.destroy();
-    expect(() => lifecycle.destroy()).toThrowError(InjectionError);
+    expect(() => lifecycle.destroy()).toThrow(InjectionError);
   });
 });

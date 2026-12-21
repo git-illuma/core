@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, makeService, NodeToken, nodeInject } from "../../api";
 import { injectDefer } from "../../utils/defer";
 import { Injector } from "../../utils/injector";
@@ -6,47 +6,47 @@ import { NodeContainer } from "../container";
 import { LifecycleRef } from "../lifecycle";
 
 describe.each([true, false])("root bindings (instant: %s)", (instant) => {
-  it.each([
-    true,
-    false,
-  ])("resolves root self regardless of registration order (self first: %s)", (first) => {
-    const Service = makeService(class Logger {});
-    const local = new NodeToken<object>("local");
-    const normal = new NodeToken<object>("normal");
-    const providers = [
-      local.withFactory(() => nodeInject(Service, { self: true })),
-      normal.withFactory(() => nodeInject(Service)),
-    ];
-    const root = new NodeContainer({ instant });
-    root.provide(first ? providers : providers.reverse());
-    root.bootstrap();
-    expect(root.get(local)).toBe(root.get(normal));
-    expect(root.get(local)).toBe(root.get(Service));
-    root.destroy();
-  });
+  it.each([true, false])(
+    "resolves root self regardless of registration order (self first: %s)",
+    (first) => {
+      const Service = makeService(class Logger {});
+      const local = new NodeToken<object>("local");
+      const normal = new NodeToken<object>("normal");
+      const providers = [
+        local.withFactory(() => nodeInject(Service, { self: true })),
+        normal.withFactory(() => nodeInject(Service)),
+      ];
+      const root = new NodeContainer({ instant });
+      root.provide(first ? providers : providers.reverse());
+      root.bootstrap();
+      expect(root.get(local)).toBe(root.get(normal));
+      expect(root.get(local)).toBe(root.get(Service));
+      root.destroy();
+    },
+  );
 
-  it.each([
-    { self: true },
-    { skipSelf: true },
-  ])("shares implicit root singletons for %o", (options) => {
-    const service = new NodeToken<object>("service", {
-      singleton: true,
-      factory: () => ({}),
-    });
-    const host = new NodeToken<object>("host");
-    const root = new NodeContainer({ instant });
-    root.bootstrap();
-    const direct = root.get(service, options);
-    expect(root.produce(() => nodeInject(service, options))).toBe(direct);
-    expect(root.produce(() => injectDefer(service, options))()).toBe(direct);
-    root.destroy();
+  it.each([{ self: true }, { skipSelf: true }])(
+    "shares implicit root singletons for %o",
+    (options) => {
+      const service = new NodeToken<object>("service", {
+        singleton: true,
+        factory: () => ({}),
+      });
+      const host = new NodeToken<object>("host");
+      const root = new NodeContainer({ instant });
+      root.bootstrap();
+      const direct = root.get(service, options);
+      expect(root.produce(() => nodeInject(service, options))).toBe(direct);
+      expect(root.produce(() => injectDefer(service, options))()).toBe(direct);
+      root.destroy();
 
-    const fresh = new NodeContainer({ instant });
-    fresh.provide(host.withFactory(() => nodeInject(service, options)));
-    fresh.bootstrap();
-    expect(fresh.get(host)).toBe(fresh.get(service));
-    fresh.destroy();
-  });
+      const fresh = new NodeContainer({ instant });
+      fresh.provide(host.withFactory(() => nodeInject(service, options)));
+      fresh.bootstrap();
+      expect(fresh.get(host)).toBe(fresh.get(service));
+      fresh.destroy();
+    },
+  );
 
   it("uses the explicit root singleton for skipSelf even when a child overrides it", () => {
     const service = new NodeToken<number>("service", {
@@ -100,8 +100,8 @@ describe.each([true, false])("root bindings (instant: %s)", (instant) => {
   it("reuses the pooled dependency after a late singleton throws twice", () => {
     const root = new NodeContainer({ instant });
     const gate = new NodeToken<boolean>("gate");
-    const dispose = vi.fn();
-    const disposeLate = vi.fn();
+    const dispose = mock();
+    const disposeLate = mock();
     const service = new NodeToken("shared", {
       singleton: true,
       factory: () => {
@@ -143,7 +143,7 @@ describe("failed lazy construction", () => {
   it("keeps a callback re-registered by a successful nested lookup", () => {
     const root = new NodeContainer({ instant: false });
     const service = new NodeToken<number>("service");
-    const cleanup = vi.fn();
+    const cleanup = mock();
     root.provide(
       service.withFactory(() => {
         nodeInject(LifecycleRef).beforeDestroy(cleanup);
@@ -167,7 +167,7 @@ describe("failed lazy construction", () => {
   it("cleans up if middleware rejects the result and preserves the original error", () => {
     const root = new NodeContainer({ instant: false });
     const service = new NodeToken<number>("service");
-    const cleanup = vi.fn();
+    const cleanup = mock();
     let fail = true;
     root.registerMiddleware((params, next) => {
       const result = next(params);
@@ -193,59 +193,58 @@ describe("failed lazy construction", () => {
     expect(cleanup).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    "single",
-    "multi",
-    "produce",
-  ])("unwinds only the failed %s attempt, including its child", (kind) => {
-    const root = new NodeContainer({ instant: false });
-    const gate = new NodeToken<boolean>("gate");
-    const service = new NodeToken<object>("service");
-    const host = new NodeToken<number>("host");
-    const group = new MultiNodeToken<number>("group");
-    const events: string[] = [];
-    let fail = true;
-    let child: ReturnType<NodeContainer["child"]> | undefined;
-    let shared: object | undefined;
-    const factory = () => {
-      const ref = nodeInject(LifecycleRef);
-      const injector = nodeInject(Injector);
-      if (nodeInject(gate) === true) {
-        ref.beforeDestroy(() => events.push("first"));
-        shared = injector.get(service);
-        const unsub = ref.beforeDestroy(() => events.push("cancelled"));
-        unsub();
-        child = injector.spawnChild();
-        ref.beforeDestroy(() => events.push(child?.destroyed ? "closed" : "open"));
-        if (fail) throw new Error("failed");
-      }
-      return 1;
-    };
-    root.provide([
-      gate.withValue(true),
-      service.withFactory(() => {
+  it.each(["single", "multi", "produce"])(
+    "unwinds only the failed %s attempt, including its child",
+    (kind) => {
+      const root = new NodeContainer({ instant: false });
+      const gate = new NodeToken<boolean>("gate");
+      const service = new NodeToken<object>("service");
+      const host = new NodeToken<number>("host");
+      const group = new MultiNodeToken<number>("group");
+      const events: string[] = [];
+      let fail = true;
+      let child: ReturnType<NodeContainer["child"]> | undefined;
+      let shared!: object;
+      const factory = () => {
         const ref = nodeInject(LifecycleRef);
-        if (nodeInject(gate) === true) ref.beforeDestroy(() => events.push("shared"));
-        return {};
-      }),
-      host.withFactory(factory),
-      group.withFactory(factory),
-    ]);
-    root.bootstrap();
-    const read = () =>
-      kind === "single"
-        ? root.get(host)
-        : kind === "multi"
-          ? root.get(group)[0]
-          : root.produce(factory);
-    expect(() => read()).toThrow("failed");
-    expect(events).toEqual(["closed", "first"]);
-    expect(child?.destroyed).toBe(true);
-    expect(root.get(service)).toBe(shared);
-    fail = false;
-    expect(read()).toBe(1);
-    expect(child?.destroyed).toBe(false);
-    root.destroy();
-    expect(events).toEqual(["closed", "first", "closed", "first", "shared"]);
-  });
+        const injector = nodeInject(Injector);
+        if (nodeInject(gate) === true) {
+          ref.beforeDestroy(() => events.push("first"));
+          shared = injector.get(service);
+          const unsub = ref.beforeDestroy(() => events.push("cancelled"));
+          unsub();
+          child = injector.spawnChild();
+          ref.beforeDestroy(() => events.push(child?.destroyed ? "closed" : "open"));
+          if (fail) throw new Error("failed");
+        }
+        return 1;
+      };
+      root.provide([
+        gate.withValue(true),
+        service.withFactory(() => {
+          const ref = nodeInject(LifecycleRef);
+          if (nodeInject(gate) === true) ref.beforeDestroy(() => events.push("shared"));
+          return {};
+        }),
+        host.withFactory(factory),
+        group.withFactory(factory),
+      ]);
+      root.bootstrap();
+      const read = () =>
+        kind === "single"
+          ? root.get(host)
+          : kind === "multi"
+            ? root.get(group)[0]
+            : root.produce(factory);
+      expect(() => read()).toThrow("failed");
+      expect(events).toEqual(["closed", "first"]);
+      expect(child?.destroyed).toBe(true);
+      expect(root.get(service)).toBe(shared);
+      fail = false;
+      expect(read()).toBe(1);
+      expect(child?.destroyed).toBe(false);
+      root.destroy();
+      expect(events).toEqual(["closed", "first", "closed", "first", "shared"]);
+    },
+  );
 });

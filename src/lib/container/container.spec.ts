@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import {
   MultiNodeToken,
   makeInjectable,
@@ -92,7 +92,7 @@ describe("NodeContainer", () => {
 
     it("should prefer token factory for decorated class", () => {
       const container = new NodeContainer();
-      const spyFn = vi.fn(() => ({ value: "from-factory" }));
+      const spyFn = mock(() => ({ value: "from-factory" }));
 
       @NodeInjectable()
       class TestClass {

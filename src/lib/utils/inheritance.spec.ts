@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../api";
 import { NodeContainer } from "../container";
 import { InjectionError } from "../errors";
@@ -195,10 +195,10 @@ describe("injectAsync", () => {
 
     parent.destroy();
 
-    expect(() => parentService.getService()).toThrowError(
+    expect(() => parentService.getService()).toThrow(
       "Container has been already destroyed",
     );
-    expect(() => parentService.getServiceNoCache()).toThrowError(
+    expect(() => parentService.getServiceNoCache()).toThrow(
       "Container has been already destroyed",
     );
   });
@@ -694,7 +694,7 @@ describe("injectEntryAsync", () => {
 
   it("should reproduce ASYNC_INJECTION.md example", async () => {
     const parent = new NodeContainer();
-    const logSpy = vi.fn();
+    const logSpy = mock();
 
     @NodeInjectable()
     class Logger {

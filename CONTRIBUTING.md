@@ -1,47 +1,39 @@
 # Contributing to Illuma Core
 
-## Setup
+## Local checks
 
-We use **[Bun](https://bun.sh/)** as our package manager and runtime.
+Use [Bun](https://bun.sh/) 1.4.5, the version pinned in `package.json`. Run these
+commands from the repository root.
 
-1. **Install Bun**: Make sure Bun is installed (version matching the `packageManager` of `package.json` is recommended).
-2. **Install Dependencies**:
-```bash
-bun install
-```
-
-## Workflow
-
-Here are the some commands to check your changes comply with our standards:
-
-### Linting & formatting (With **Biome**).
-
-```bash
-bun run lint      # Checks for issues
-bun run lint:fix  # Fixes auto-fixable issues
-```
-
-### Type checking (With **TypeScript**):
-```bash
+```sh
+bun install --frozen-lockfile
+bun run format:check
 bun run typecheck
-```
-
-### Testing (With **Vitest**):
-```bash
 bun run test
-```
-
-### Building (with **tsup**):
-```bash
 bun run build
 ```
 
-## CI/CD Checks
+Run `bun run format` to apply formatting. Both formatting commands use `bun fmt`
+with the settings in `bunfig.toml`. TypeScript checks the source and tests separately
+from formatting. There is no separate linter.
 
-When you submit a Pull Request, GitHub Actions will automatically do:
-- Linting and code formatting check (`lint`)
-- Type validity check (`typecheck`)
-- Unit tests (`test`)
+## Tests
+
+Write tests next to the code in `*.spec.ts` files and import helpers such as
+`describe`, `it`, `expect`, `mock` and `spyOn` from `bun:test`. The test script runs
+`bun test --isolate` so each file gets a fresh global environment. To focus on one
+file, run `bun test ./src/entrypoints.spec.ts`. Add `--watch` to rerun tests as you edit.
+
+Run `bun test --coverage` for a local report. `bun run test:badges` writes
+`artifacts/coverage/lcov.info` and regenerates `badges/coverage.svg` from line
+coverage of the source files loaded during the run. CI refreshes the badge on
+`main` after source changes.
+
+## CI checks
+
+For source changes targeting `main`, GitHub Actions checks formatting, runs the
+TypeScript checks and Bun tests, and checks JSR slow types with
+`bunx jsr publish --dry-run`.
 
 ## What to contribute
 

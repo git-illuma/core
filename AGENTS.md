@@ -445,7 +445,7 @@ import { createTestFactory } from '@illuma/core/testkit';
 ### Basic service test
 
 ```typescript
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import { NodeInjectable, nodeInject } from '@illuma/core';
 import { createTestFactory } from '@illuma/core/testkit';
 
