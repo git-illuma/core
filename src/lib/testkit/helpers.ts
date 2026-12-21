@@ -18,7 +18,6 @@ export interface iSpectator<T> {
  * Reserved for future factory features and capabilities.
  * @template T - The type of the instance being tested
  */
-// biome-ignore lint/suspicious/noEmptyInterface: Place for new factory features
 export interface iTestFactory {}
 
 /**

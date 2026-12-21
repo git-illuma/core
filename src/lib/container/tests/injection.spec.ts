@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../../api";
 import { ERR_CODES, InjectionError } from "../../errors";
 import { NodeContainer } from "../container";
@@ -85,7 +85,7 @@ describe("injection", () => {
       factory: () => nodeInject(DummyToken, { self: true, skipSelf: true }),
     });
 
-    expect(() => container.bootstrap()).toThrowError(InjectionError);
+    expect(() => container.bootstrap()).toThrow(InjectionError);
     try {
       container.bootstrap();
     } catch (e: any) {
@@ -109,7 +109,7 @@ describe("injection", () => {
     );
     child.bootstrap();
 
-    expect(child.get(TokenB)).toBe(null);
+    expect(child.get(TokenB)).toBeNull();
   });
 
   it("should bypass local container and resolve from parent when using skipSelf: true", () => {

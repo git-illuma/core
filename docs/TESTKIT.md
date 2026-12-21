@@ -15,7 +15,7 @@ The Illuma testkit provides framework-agnostic utilities for testing components 
   - [Testing Multi-Token dependencies](#testing-multi-token-dependencies)
   - [Optional dependencies](#optional-dependencies)
   - [Framework examples](#framework-examples)
-    - [Vitest](#vitest)
+    - [Bun](#bun)
     - [Mocha](#mocha)
     - [Node test runner](#node-test-runner)
   - [API Reference](#api-reference)
@@ -298,10 +298,10 @@ describe('Service', () => {
 
 While the examples above use Jest, the testkit works with any JavaScript testing framework.
 
-### Vitest
+### Bun
 
 ```typescript
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import { createTestFactory } from '@illuma/core/testkit';
 
 describe('MyService', () => {

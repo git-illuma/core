@@ -104,9 +104,7 @@ export class ProtoNodeMulti<T = any> {
 }
 
 export type ProtoNode<T = any> =
-  | ProtoNodeSingle<T>
-  | ProtoNodeMulti<T>
-  | ProtoNodeTransparent<T>;
+  ProtoNodeSingle<T> | ProtoNodeMulti<T> | ProtoNodeTransparent<T>;
 
 /** @internal */
 export function isNotTransparentProto(

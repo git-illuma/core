@@ -1,16 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { NodeToken } from "../../api/token";
 import { NodeContainer } from "../../container/container";
 import { InjectionError } from "../../errors";
 import { Illuma } from "../../global";
 import type { iMiddleware } from "./types";
 
-vi.spyOn(console, "log").mockImplementation(() => {});
+spyOn(console, "log").mockImplementation(() => {});
 
 describe("Plugin: Middlewares", () => {
   afterEach(() => {
     // Clear global middlewares after each test to avoid pollution
-    // biome-ignore lint/complexity/useLiteralKeys: Accessing protected static member
     Illuma["_middlewares"].length = 0;
   });
 
@@ -118,7 +117,6 @@ describe("Plugin: Middlewares", () => {
 
     expect(capturedFactory).toBeDefined();
 
-    // biome-ignore lint/style/noNonNullAssertion: Already checked defined
     expect(capturedFactory!()).toBe("factory-created");
   });
 

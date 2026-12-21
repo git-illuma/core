@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { NodeInjectable, NodeToken } from "../api";
 import { NodeContainer } from "../container";
 import { injectDefer } from "./defer";
@@ -180,7 +180,7 @@ describe("injectDefer", () => {
 
     container.destroy();
 
-    expect(() => service.lazy()).toThrowError("Container has been already destroyed");
+    expect(() => service.lazy()).toThrow("Container has been already destroyed");
   });
 
   it("should release references on destroy to prevent memory leaks", () => {
@@ -231,7 +231,7 @@ describe("injectDefer", () => {
 
     const service = container.get(Service);
 
-    vi.spyOn(container, "get").mockImplementation((t) => {
+    spyOn(container, "get").mockImplementation((t) => {
       if (t === (token as any)) throw error;
       return "val" as any;
     });
@@ -257,7 +257,7 @@ describe("injectDefer", () => {
   it("should work with deferred containers", () => {
     const container = new NodeContainer({ instant: false });
     const token = new NodeToken<string>("TOKEN");
-    const factorySpy = vi.fn(() => "deferred-value");
+    const factorySpy = mock(() => "deferred-value");
 
     @NodeInjectable()
     class TestClass {
