@@ -669,6 +669,82 @@ describe("injectEntryAsync", () => {
 });
 
 describe("async injection failure handling (#5 / #29)", () => {
+  it("shares a cached load even with a synchronous subscriber inside the loader", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    let runs = 0;
+    let observed: Promise<unknown> | undefined;
+    const load = injectGroupAsync(
+      () => {
+        if (++runs === 1) observed = load();
+        return [];
+      },
+      { injector: parent.get(Injector) },
+    );
+    try {
+      const first = load();
+      await first;
+      expect(observed).toBe(first);
+      expect(load()).toBe(first);
+      expect(runs).toBe(1);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it("evicts a failed load before a synchronous subscriber retries", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const failure = new Error("load failed");
+    let runs = 0;
+    let retry: Promise<unknown> | undefined;
+    const load = injectGroupAsync(
+      () => {
+        if (++runs === 1) {
+          retry = load().catch(() => load());
+          throw failure;
+        }
+        return [];
+      },
+      { injector: parent.get(Injector) },
+    );
+    try {
+      await expect(load()).rejects.toBe(failure);
+      const recovered = await retry;
+      expect(recovered).toBe(await load());
+      expect(runs).toBe(2);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it("rejects a reentrant subscriber on synchronous config failure and allows retry", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const failure = new Error("config failed");
+    let attempts = 0;
+    let observed: Promise<unknown> | undefined;
+    const load = injectGroupAsync(() => [], {
+      injector: parent.get(Injector),
+      get config() {
+        if (++attempts === 1) {
+          observed = load();
+          throw failure;
+        }
+        return [];
+      },
+    });
+    try {
+      expect(load).toThrow(failure);
+      await expect(observed).rejects.toBe(failure);
+      const retry = await load();
+      expect(retry.destroyed).toBe(false);
+      expect(attempts).toBe(2);
+    } finally {
+      parent.destroy();
+    }
+  });
+
   it("starts a fresh group after the cached injector is destroyed", async () => {
     const parent = new NodeContainer();
     parent.bootstrap();

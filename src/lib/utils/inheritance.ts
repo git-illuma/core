@@ -144,6 +144,13 @@ export function injectEntryAsync<T>(
   });
 }
 
+interface iCachedLoad<T> {
+  child: NodeContainer;
+  pending?: Promise<T>;
+  resolve?: (result: Promise<T>) => void;
+  reject?: (error: unknown) => void;
+}
+
 function createSubContainerCache<T>(
   opts: iInjectionOptions | undefined,
   factoryFn: (subContainer: NodeContainer) => Promise<T>,
@@ -155,26 +162,43 @@ function createSubContainerCache<T>(
     : nodeInject(LifecycleRef);
   const withCache = opts?.withCache ?? true;
 
-  let cache: { child: NodeContainer; pending: Promise<T> } | null = null;
+  let cache: iCachedLoad<T> | null = null;
 
   return () => {
     if (lifecycle.destroyed) throw InjectionError.destroyed();
     // A consumer can destroy the child through its injector while the parent lives.
     if (cache?.child.destroyed) cache = null;
-    if (cache) return cache.pending;
+    if (cache) {
+      const active = cache;
+      if (active.pending) return active.pending;
+      // A synchronous subscriber can call back before the loader returns its
+      // promise. Only that path needs a placeholder to share the same result.
+      active.pending = new Promise<T>((resolve, reject) => {
+        active.resolve = resolve;
+        active.reject = reject;
+      });
+      // Match the cached rejection policy even if config fails synchronously.
+      active.pending.catch(() => {});
+      return active.pending;
+    }
 
     const subContainer = new NodeContainer({ parent });
+    const attempt: iCachedLoad<T> | null = withCache ? { child: subContainer } : null;
+    cache = attempt;
     let pending: Promise<T>;
     try {
-      if (opts?.config) subContainer.provide(opts.config);
+      const config = opts?.config;
+      if (config) subContainer.provide(config);
       pending = factoryFn(subContainer);
     } catch (err) {
+      if (cache === attempt) cache = null;
+      attempt?.reject?.(err);
       // The parent already holds a destroy hook, even if config threw synchronously.
       disposeFailedChild(subContainer);
       throw err;
     }
 
-    if (!withCache) {
+    if (!attempt) {
       // The caller owns this rejection. A detached catch would mark an
       // ignored failure as handled and silence the host's rejection event.
       return pending.catch((error) => {
@@ -183,13 +207,18 @@ function createSubContainerCache<T>(
       });
     }
 
-    cache = { child: subContainer, pending };
-    // Evict failed attempts without another promise hop on cached loads.
+    // Clean up the original promise before even a reentrant subscriber can retry.
     pending.catch(() => {
-      if (cache?.pending === pending) cache = null;
+      if (cache === attempt) cache = null;
       disposeFailedChild(subContainer);
     });
-    return pending;
+    if (attempt.resolve) {
+      attempt.resolve(pending);
+      attempt.resolve = undefined;
+      attempt.reject = undefined;
+    }
+    attempt.pending ??= pending;
+    return attempt.pending;
   };
 }
 

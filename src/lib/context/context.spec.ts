@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NodeToken, nodeInject } from "../api";
+import { LifecycleRef } from "../container/lifecycle";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global";
 import type { iContextScanner } from "../plugins/context/types";
@@ -209,6 +210,50 @@ describe("InjectionContext", () => {
   });
 
   describe("InjectionContext scanners", () => {
+    it("drops direct injections from a failed scanner without losing factory records", () => {
+      const dep = new NodeToken<number>("factory");
+      const stray = new NodeToken<number>("failed scanner");
+      const logger = vi.spyOn(Illuma.logger, "error").mockImplementation(() => {
+        throw new Error("custom logger failed");
+      });
+      Illuma.extendContextScanner({
+        scan() {
+          nodeInject(stray);
+          throw new Error("failed plugin");
+        },
+      });
+      try {
+        const calls = InjectionContext.scan(() => nodeInject(dep));
+        expect(Array.from(calls, (call) => call.token)).toEqual([dep]);
+        expect(logger).toHaveBeenCalledOnce();
+      } finally {
+        logger.mockRestore();
+        (Illuma as unknown as { __resetPlugins: () => void }).__resetPlugins();
+      }
+    });
+
+    it("restores the caller after a teardown abandons a nested context", () => {
+      const dep = new NodeToken<number>("outer");
+      const logger = vi.spyOn(Illuma.logger, "error").mockImplementation(() => {});
+      try {
+        InjectionContext.instantiate(
+          () => {
+            InjectionContext.scan(() => {
+              nodeInject(LifecycleRef).beforeDestroy(() => {
+                InjectionContext.open(() => 2);
+                throw new Error("hook failed");
+              });
+            });
+            expect(nodeInject(dep)).toBe(1);
+          },
+          () => 1,
+        );
+        expect(logger).toHaveBeenCalledOnce();
+      } finally {
+        logger.mockRestore();
+      }
+    });
+
     it("keeps factory records and isolates a scanner that leaves a context open", () => {
       const dep = new NodeToken<number>("factory");
       const stray = new NodeToken<number>("stray");

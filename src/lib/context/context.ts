@@ -6,10 +6,12 @@ import { Illuma } from "../global/global";
 import type { iContextScanner } from "../plugins/context/types";
 import type { iInjectionNode } from "./types";
 
+const RUNTIME_FRAME = Symbol.for("@illuma/core/RuntimeInjectionFrame");
+
 interface iInjectionContextFrame {
   contextOpen: boolean;
   injector: InjectorFn | null;
-  calls: Set<iInjectionNode<any>> & { runtime?: boolean };
+  calls: Set<iInjectionNode<any>> & { [RUNTIME_FRAME]?: boolean };
 }
 
 interface iInjectionContextState extends iInjectionContextFrame {
@@ -128,11 +130,12 @@ abstract class InjectionContextBase {
     let scratch: LifecycleRefImpl | undefined;
 
     const outerDepth = injectionContextState.stack.length;
-    InjectionContextBase.open((token) => {
+    const scanInjector: InjectorFn = (token) => {
       if (token !== LifecycleRef) return SHAPE_SHIFTER;
       scratch ??= new LifecycleRefImpl();
       return scratch;
-    });
+    };
+    InjectionContextBase.open(scanInjector);
     const calls = InjectionContextBase._calls;
 
     // close() must run on every path: a throwing context scanner would
@@ -148,13 +151,17 @@ abstract class InjectionContextBase {
       }
 
       for (const scanner of InjectionContextBase._scanners) {
+        // Commit a scanner's direct nodeInject calls only if it completes.
+        InjectionContextBase.open(scanInjector);
+        const direct = InjectionContextBase._calls;
         try {
           const scanned = scanner.scan(factory);
-          for (const node of scanned) calls.add(node);
+          for (const node of scanned) direct.add(node);
+          for (const node of direct) calls.add(node);
         } catch (err) {
           // A misbehaving scanner must not break provide() or corrupt the
           // shared context, but the error must not vanish silently.
-          Illuma.logger.error(
+          reportScanError(
             "[Illuma] A context scanner threw during dependency scan; its injections were skipped:",
             err,
           );
@@ -172,13 +179,17 @@ abstract class InjectionContextBase {
       // The instance this scan built is discarded the moment it ends, so its
       // teardown has to run now: nothing will ever be able to run it later.
       // Closed first, so a hook that injects sees the outer context restored.
-      try {
-        scratch?.destroy();
-      } catch (err) {
-        Illuma.logger.error(
-          "[Illuma] A teardown hook registered during a dependency scan threw:",
-          err,
-        );
+      if (scratch) {
+        try {
+          scratch.destroy();
+        } catch (err) {
+          reportScanError(
+            "[Illuma] A teardown hook registered during a dependency scan threw:",
+            err,
+          );
+        } finally {
+          closeToDepth(outerDepth);
+        }
       }
     }
   }
@@ -209,7 +220,7 @@ abstract class InjectionContextBase {
     // Only scans and explicit open()/closeAndReport() consume the records.
     // Keep the flag on the frame's set so even older bundles restore it when
     // popping a nested context. Their addDep still sees a normal Set.
-    injectionContextState.calls.runtime = true;
+    injectionContextState.calls[RUNTIME_FRAME] = true;
 
     try {
       return factory();
@@ -253,6 +264,14 @@ function closeToDepth(depth: number): void {
   while (injectionContextState.stack.length > depth) InjectionContextBase.close();
 }
 
+function reportScanError(message: string, error: unknown): void {
+  try {
+    Illuma.logger.error(message, error);
+  } catch {
+    // A throwing custom logger must not turn a recoverable scan error into a failed provide().
+  }
+}
+
 /**
  * Global context manager for tracking dependency injections during factory execution.
  * This class manages the injection context lifecycle and tracks all injection calls.
@@ -273,5 +292,5 @@ export const InjectionContext: typeof InjectionContextBase = InjectionContextBas
 
 /** @internal */
 export function shouldRecordInjection(): boolean {
-  return !injectionContextState.calls.runtime;
+  return !injectionContextState.calls[RUNTIME_FRAME];
 }
