@@ -27,6 +27,7 @@ function resolveDependency(
   singleNodes: Map<NodeToken<any>, ProtoNodeSingle>,
   multiNodes: Map<MultiNodeToken<any>, ProtoNodeMulti>,
   upstreamGetter?: UpstreamGetter,
+  localGetter?: UpstreamGetter,
 ): ProtoNode | TreeNode | null {
   const skipSelf = options ? options.skipSelf : false;
   const self = options ? options.self : false;
@@ -40,6 +41,11 @@ function resolveDependency(
       const p = multiNodes.get(token);
       if (p) return p;
     }
+
+    // Singleton factories first requested after bootstrap also see the
+    // root's already built pool, including for self-only injections.
+    const local = localGetter?.(token);
+    if (local) return local;
   }
 
   if (!self) {
@@ -47,7 +53,9 @@ function resolveDependency(
     if (upstream) return upstream;
   }
 
-  if (!skipSelf && token instanceof NodeToken && token.opts?.singleton) {
+  // self only sees an existing local binding. Synthesizing a singleton here
+  // would create a second copy in the child and shadow its parent.
+  if (!self && !skipSelf && token instanceof NodeToken && token.opts?.singleton) {
     const singletonProto = new ProtoNodeSingle(token, token.opts.factory);
     singleNodes.set(token, singletonProto);
     return singletonProto;
@@ -73,6 +81,7 @@ export function resolveTreeNode<T>(
   singleNodes: Map<NodeToken<any>, ProtoNodeSingle>,
   multiNodes: Map<MultiNodeToken<any>, ProtoNodeMulti>,
   upstreamGetter?: UpstreamGetter,
+  localGetter?: UpstreamGetter,
 ): TreeNode<T> {
   const inCache = cache.get(rootProto);
   if (inCache) return inCache;
@@ -102,7 +111,7 @@ export function resolveTreeNode<T>(
     visiting.add(proto);
     frame.processed = true;
 
-    const deps: { dep: ProtoNode | TreeNode; skipSelf: boolean }[] = [];
+    const deps: { dep: ProtoNode | TreeNode; options?: iNodeInjectorOptions }[] = [];
 
     if (proto instanceof ProtoNodeSingle || proto instanceof ProtoNodeTransparent) {
       for (const injection of proto.injections) {
@@ -112,17 +121,20 @@ export function resolveTreeNode<T>(
           singleNodes,
           multiNodes,
           upstreamGetter,
+          localGetter,
         );
 
-        // Carry the injection's skipSelf so the wired node lands in the right
-        // scope: plain and skipSelf injections of one token resolve to different nodes.
-        if (resolvedDep) deps.push({ dep: resolvedDep, skipSelf: !!injection.skipSelf });
+        if (resolvedDep) deps.push({ dep: resolvedDep, options: injection });
       }
     }
 
     if (proto instanceof ProtoNodeMulti) {
       const parentNodes = upstreamGetter?.(proto.token);
-      if (parentNodes instanceof TreeNodeMulti && node instanceof TreeNodeMulti) {
+      if (
+        parentNodes &&
+        "localInstance" in parentNodes &&
+        node instanceof TreeNodeMulti
+      ) {
         // Record the ancestor's members as the inherited tail (excluded by self:true).
         node.setInherited(parentNodes);
       }
@@ -136,7 +148,7 @@ export function resolveTreeNode<T>(
             if (provider.opts?.singleton) {
               const rootSingleton = upstreamGetter?.(provider);
               if (rootSingleton) {
-                deps.push({ dep: rootSingleton, skipSelf: false });
+                deps.push({ dep: rootSingleton });
                 continue;
               }
             }
@@ -145,32 +157,29 @@ export function resolveTreeNode<T>(
             singleNodes.set(provider, p);
           }
 
-          deps.push({ dep: p, skipSelf: false });
+          deps.push({ dep: p });
         } else if (provider instanceof MultiNodeToken) {
           let p = multiNodes.get(provider);
           if (!p) {
             p = new ProtoNodeMulti(provider);
             multiNodes.set(provider, p);
           }
-          deps.push({ dep: p, skipSelf: false });
+          deps.push({ dep: p });
         } else {
           // ProtoNodeTransparent (factory / value / useClass member)
-          deps.push({ dep: provider, skipSelf: false });
+          deps.push({ dep: provider });
         }
       }
     }
 
-    for (const { dep, skipSelf } of deps) {
-      if (
-        dep instanceof TreeNodeSingle ||
-        dep instanceof TreeNodeMulti ||
-        dep instanceof TreeNodeTransparent
-      ) {
-        wireDependency(node, dep, skipSelf);
+    for (const { dep, options } of deps) {
+      // Upstream nodes may come from a separately evaluated copy of core.
+      if ("proto" in dep) {
+        wireDependency(node, dep, options);
         continue;
       }
 
-      const depProto = dep as ProtoNode;
+      const depProto = dep;
 
       // Cycle detection must run BEFORE the dedup lookup: in-progress ancestors
       // on the active DFS path are now present in `cache`, so reusing them first
@@ -181,15 +190,13 @@ export function resolveTreeNode<T>(
 
       const cached = cache.get(depProto);
       if (cached) {
-        // A proto-resolved dependency is always plain scope: skipSelf injections
-        // resolve to an upstream TreeNode, handled by the branch above.
-        wireDependency(node, cached, false);
+        wireDependency(node, cached, options);
         continue;
       }
 
       const childNode = createTreeNode(depProto);
       cache.set(depProto, childNode);
-      wireDependency(node, childNode, false);
+      wireDependency(node, childNode, options);
       stack.push({ proto: depProto, node: childNode, processed: false });
     }
   }
@@ -207,11 +214,15 @@ function createTreeNode(p: ProtoNode): TreeNode {
 /**
  * Wires `dep` onto `node`, passing the injection scope where it matters. Multi
  * nodes aggregate positionally (no per-token scope); single/transparent nodes
- * slot deps by (token, scope) and take the skipSelf flag.
+ * slot deps by (token, scope).
  */
-function wireDependency(node: TreeNode, dep: TreeNode, skipSelf: boolean): void {
+function wireDependency(
+  node: TreeNode,
+  dep: TreeNode,
+  options?: iNodeInjectorOptions,
+): void {
   if (node instanceof TreeNodeMulti) node.addDependency(dep);
-  else node.addDependency(dep, skipSelf);
+  else node.addDependency(dep, options);
 }
 
 function throwCircularDependencyCycle(

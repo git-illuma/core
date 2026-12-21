@@ -16,11 +16,11 @@ interface iInjectionContextState extends iInjectionContextFrame {
   stack: iInjectionContextFrame[];
 }
 
-const INJECTION_CONTEXT_KEY = Symbol.for("@illuma/core/InjectionContext");
+// Share the active frames so injections from another bundle see our factory.
+// Keep the scanner local: a previously loaded version may lack scan teardown.
 const INJECTION_CONTEXT_STATE_KEY = Symbol.for("@illuma/core/InjectionContextState");
 
 type iInjectionContextGlobalThis = typeof globalThis & {
-  [INJECTION_CONTEXT_KEY]?: typeof InjectionContextBase;
   [INJECTION_CONTEXT_STATE_KEY]?: iInjectionContextState;
 };
 
@@ -245,12 +245,6 @@ abstract class InjectionContextBase {
   }
 }
 
-if (!contextGlobal[INJECTION_CONTEXT_KEY]) {
-  contextGlobal[INJECTION_CONTEXT_KEY] = class InjectionContext extends (
-    InjectionContextBase
-  ) {};
-}
-
 /**
  * Global context manager for tracking dependency injections during factory execution.
  * This class manages the injection context lifecycle and tracks all injection calls.
@@ -267,5 +261,4 @@ if (!contextGlobal[INJECTION_CONTEXT_KEY]) {
  * const instance = InjectionContext.instantiate(() => new MyClass(nodeInject(Dep1), nodeInject(Dep2)), myInjector);
  * ```
  */
-export const InjectionContext: typeof InjectionContextBase =
-  contextGlobal[INJECTION_CONTEXT_KEY];
+export const InjectionContext: typeof InjectionContextBase = InjectionContextBase;

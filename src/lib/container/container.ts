@@ -26,6 +26,14 @@ import { Injector, InjectorImpl } from "../utils/injector";
 import { LifecycleRef, LifecycleRefImpl } from "./lifecycle";
 import type { iContainerOptions, iDIContainer } from "./types";
 
+// ESM and CJS have distinct constructors. Only traverse parents that implement
+// the same internal lifecycle and graph protocol.
+const CONTAINER_BRAND = Symbol.for("@illuma/core/NodeContainer/v1");
+
+function isNodeContainer(parent?: iDIContainer): parent is NodeContainer {
+  return !!parent && CONTAINER_BRAND in parent;
+}
+
 /**
  * Prunes a weakly linked child's parent registrations once the child itself has
  * been collected, so a parent that outlives many discarded children does not
@@ -128,6 +136,10 @@ function linkWeaklyToParent(
  * ```
  */
 export class NodeContainer extends Illuma implements iDIContainer {
+  protected get [CONTAINER_BRAND](): true {
+    return true;
+  }
+
   private _bootstrapped = false;
   private _rootNode?: TreeRootNode;
 
@@ -163,7 +175,7 @@ export class NodeContainer extends Illuma implements iDIContainer {
         throw InjectionError.parentDestroyed();
       }
 
-      if (this._parent instanceof NodeContainer) {
+      if (isNodeContainer(this._parent)) {
         const lifecycle = this._parent._lifecycle;
 
         const wantsWeakLink = _opts?.weakParentLink === true;
@@ -331,10 +343,9 @@ export class NodeContainer extends Illuma implements iDIContainer {
     const multiSnapshot = new Map(this._multiProtoNodes);
     const hookSnapshot = this._lifecycle.snapshotHooks();
 
-    this.provide(Injector.withValue(this._injector));
-    this.provide(LifecycleRef.withValue(this._lifecycle));
-
     try {
+      this.provide(Injector.withValue(this._injector));
+      this.provide(LifecycleRef.withValue(this._lifecycle));
       this._rootNode = this._buildInjectionTree();
       this._rootNode.build();
     } catch (error) {
@@ -343,7 +354,17 @@ export class NodeContainer extends Illuma implements iDIContainer {
       this._multiProtoNodes.clear();
       for (const [token, proto] of protoSnapshot) this._protoNodes.set(token, proto);
       for (const [token, proto] of multiSnapshot) this._multiProtoNodes.set(token, proto);
-      this._lifecycle.restoreHooks(hookSnapshot);
+      const errors = this._lifecycle.rollbackHooks(hookSnapshot);
+      if (errors.length) {
+        try {
+          Illuma.logger.error(
+            "[Illuma] Cleanup during bootstrap rollback failed",
+            ...errors,
+          );
+        } catch {
+          // Even a custom logger must not mask the original build failure.
+        }
+      }
       throw error;
     }
 
@@ -547,7 +568,9 @@ export class NodeContainer extends Illuma implements iDIContainer {
     if (!token.opts?.singleton) return null;
     let root: NodeContainer = this;
 
-    while (root._parent instanceof NodeContainer) root = root._parent;
+    while (isNodeContainer(root._parent)) root = root._parent;
+    // Create protos and build the singleton with the owning bundle's resolver.
+    if (root !== this) return root._getRootSingleton(token, instantiate);
 
     const existing = root._findNode(token);
     if (existing) {
@@ -568,18 +591,13 @@ export class NodeContainer extends Illuma implements iDIContainer {
     }
 
     const cache = new Map<ProtoNode, TreeNode>();
-    const upstream: UpstreamGetter = (upstreamToken) => {
-      const local = root._findNode(upstreamToken);
-      if (local) return local;
-      return root._resolverFromParent(upstreamToken);
-    };
-
     const treeNode = resolveTreeNode(
       proto,
       cache,
       root._protoNodes,
       root._multiProtoNodes,
-      upstream,
+      undefined,
+      root._findNode.bind(root),
     );
 
     root._rootNode.registerDependency(treeNode);
@@ -592,7 +610,7 @@ export class NodeContainer extends Illuma implements iDIContainer {
 
   /** @internal */
   private _getFromParent<T>(token: Token<T>): TreeNode<T> | null {
-    if (!(this._parent instanceof NodeContainer)) return null;
+    if (!isNodeContainer(this._parent)) return null;
     const parentNode = this._parent;
 
     // Walk the whole ancestor chain, not just the immediate parent: a plain
@@ -600,7 +618,7 @@ export class NodeContainer extends Illuma implements iDIContainer {
     for (
       let ancestor: NodeContainer | undefined = parentNode;
       ancestor;
-      ancestor = ancestor._parent instanceof NodeContainer ? ancestor._parent : undefined
+      ancestor = isNodeContainer(ancestor._parent) ? ancestor._parent : undefined
     ) {
       const upstream = ancestor.findNode(token);
       if (upstream) return upstream;
@@ -611,14 +629,14 @@ export class NodeContainer extends Illuma implements iDIContainer {
 
   /** @internal */
   private _resolverFromParent<T>(token: Token<T>): TreeNode<T> | null {
-    if (!(this._parent instanceof NodeContainer)) return null;
+    if (!isNodeContainer(this._parent)) return null;
 
     // Build-time wiring mirrors runtime resolution: search every ancestor's
     // pool up to the root, regardless of how many levels separate them.
     for (
       let ancestor: NodeContainer | undefined = this._parent;
       ancestor;
-      ancestor = ancestor._parent instanceof NodeContainer ? ancestor._parent : undefined
+      ancestor = isNodeContainer(ancestor._parent) ? ancestor._parent : undefined
     ) {
       const upstream = ancestor._findNode(token);
       if (upstream) return upstream;

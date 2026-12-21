@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- An optional or multi injection skipped by the factory scan now raises `i500`
+  when executed. A scanned dependency with no provider still returns `null`
+  (optional) or `[]` (multi). Required dependencies still fail at bootstrap.
+- A factory can read a token both normally and with `self: true` without
+  leaking inherited values into the local result or creating a child singleton.
+- A failed eager build runs cleanup for its own children and resources before
+  retry, preserving the original error and pre-existing hooks.
+- ESM and CommonJS containers from the same release can share a hierarchy.
+  Loading an older bundle first no longer replaces the new scanner's teardown.
+
 ## 2.5.1 - 2026-08-16
 ### Fixed
 - TypeScript consumers on `moduleResolution: node16` can compile against the

@@ -2,6 +2,67 @@ import { describe, expect, it, vi } from "vitest";
 
 describe("Package Entrypoints", () => {
   describe("Main entrypoint (@illuma/core)", () => {
+    it("shares parent resolution and lifecycle across independently loaded copies", async () => {
+      vi.resetModules();
+      const a = await import("./index");
+      vi.resetModules();
+      const b = await import("./index");
+      const value = new a.NodeToken<number>("value");
+      const all = new a.MultiNodeToken<number>("all");
+      const result = new b.NodeToken<unknown>("result");
+      const singleton = new b.NodeToken<number>("singleton", {
+        singleton: true,
+        factory: () => b.nodeInject(value),
+      });
+      const parent = new a.NodeContainer({ instant: false });
+      const child = new b.NodeContainer({ parent, instant: false });
+      const leaf = new a.NodeContainer({ parent: child });
+      parent.provide([value.withValue(42), all.withValue(1)]);
+      child.provide([
+        all.withValue(2),
+        result.withFactory(() => [
+          a.nodeInject(value),
+          b.nodeInject(all),
+          b.nodeInject(singleton),
+        ]),
+      ]);
+      parent.bootstrap();
+      expect(leaf.bootstrapped).toBe(true);
+      expect(leaf.get(value)).toBe(42);
+      expect(leaf.get(result)).toEqual([42, [1, 2], 42]);
+      expect(child.get(all, { self: true })).toEqual([2]);
+      expect(parent.get(singleton)).toBe(42);
+      parent.destroy();
+      expect(child.destroyed).toBe(true);
+      expect(leaf.destroyed).toBe(true);
+    });
+
+    it("does not inherit an older bundle's scan implementation", async () => {
+      const key = Symbol.for("@illuma/core/InjectionContext");
+      const globals = globalThis as Record<symbol, unknown>;
+      const previous = globals[key];
+      const legacy = { scanInto: vi.fn() };
+      globals[key] = legacy;
+      try {
+        vi.resetModules();
+        const core = await import("./index");
+        const cleanup = vi.fn();
+        const c = new core.NodeContainer();
+        c.provide(
+          new core.NodeToken<number>("test").withFactory(() => {
+            core.nodeInject(core.LifecycleRef).beforeDestroy(cleanup);
+            return 1;
+          }),
+        );
+        expect(cleanup).toHaveBeenCalledOnce();
+        expect(legacy.scanInto).not.toHaveBeenCalled();
+        c.destroy();
+      } finally {
+        if (previous === undefined) delete globals[key];
+        else globals[key] = previous;
+      }
+    });
+
     it("should export core API modules", async () => {
       const mainExports = await import("./index");
 
@@ -62,7 +123,7 @@ describe("Package Entrypoints", () => {
       vi.resetModules();
       const testkitExports = await import("./testkit");
 
-      const token = new coreExports.NodeToken("TOKEN");
+      const token = new coreExports.NodeToken<string>("TOKEN");
 
       class DecoratedClass {
         public readonly value = coreExports.nodeInject(token);
