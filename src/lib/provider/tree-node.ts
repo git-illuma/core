@@ -131,7 +131,7 @@ abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
   private readonly _deps: DependencyPool = new Map();
   protected readonly _depsList: TreeNode<any>[] = [];
   private readonly _depsIndex = new Map<NodeBase<any>, number>();
-  protected readonly _depsTokens = new Set<NodeBase<any>>();
+  protected readonly _depsTokens: Set<NodeBase<any>> = new Set();
 
   private _selfDeps?: DependencyPool;
   private readonly _skipSelfDeps: DependencyPool = new Map();
