@@ -34,7 +34,7 @@ This document provides detailed information about all error codes in Illuma and 
 | i305 | Parent Not Bootstrapped | Bootstrap the parent before the child   |
 | i400 | Provider Not Found     | Provide the token or use `optional`      |
 | i401 | Circular Dependency    | Refactor to break cycle                  |
-| i500 | Untracked Injection    | Use in class field initializers only     |
+| i500 | Untracked Injection    | Keep injection paths stable during scanning and construction |
 | i501 | Outside Context        | Use only in fields/factories             |
 | i502 | Called Utils Outside   | Use only during instantiation            |
 | i503 | Instance Access Failed | Check factory/constructor logic          |
@@ -841,7 +841,11 @@ Please make sure all injections are properly tracked.
 ```
 
 **Cause:**
-You used `nodeInject()` outside of an injection context, or the dependency wasn't properly registered in the container's dependency tree.
+The factory requested a token in a scope that its registration scan missed.
+The scan runs with placeholder values. A branch, early return or exception can
+skip a call that executes later with real values. This also applies to optional
+and multi injections. Only a tracked lookup with no matching provider can
+fall back to `null` or an empty collection.
 
 **Example:**
 
@@ -851,17 +855,14 @@ class MyService {
   // ❌ Don't use conditional injection – function may produce uncertain result and break tracking
   private readonly _untracked = someFunction() ? nodeInject(Logger) : null;
   private readonly _unreachable = nodeInject(getUntrackedToken());
-
-  // ❌ Don't call nodeInject in methods
-  public doSomething() {
-    const logger = nodeInject(Logger);
-    logger.log('test');
-  }
 }
 ```
 
 **Solution:**
-Only use `nodeInject()` during class initialization (in class field initializers):
+Read dependencies unconditionally in a field initializer or factory, then branch
+on their values. A synchronous helper is fine if both passes reach the lookup.
+For intentionally deferred resolution, use `injectDefer()`. Calling `nodeInject()`
+outside an active injection context is a separate error (`i501`).
 
 ```typescript
 @NodeInjectable()

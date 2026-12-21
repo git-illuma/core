@@ -95,8 +95,7 @@ export class LifecycleRefImpl {
 
   /**
    * @internal
-   * Captures all four hook sets so a failing bootstrap can roll them back,
-   * dropping user hooks and child hooks a factory may have registered.
+   * Save the registrations that must survive a failed bootstrap attempt.
    */
   public snapshotHooks(): iLifecycleHookSnapshot {
     return {
@@ -107,16 +106,21 @@ export class LifecycleRefImpl {
     };
   }
 
-  /**
-   * @internal
-   * Restores the hooks captured by {@link snapshotHooks}, dropping any added
-   * since (e.g. by a factory in a failed build, or a child spawned during it).
-   */
-  public restoreHooks(snapshot: iLifecycleHookSnapshot): void {
+  /** @internal Unwind only the resources acquired by a failed bootstrap. */
+  public rollbackHooks(snapshot: iLifecycleHookSnapshot): unknown[] {
+    const children = Array.from(this._destroyChildCallbacks).filter(
+      (cb) => !snapshot.destroyChild.has(cb),
+    );
+    const cleanup = Array.from(this._destroyCallbacks).filter(
+      (cb) => !snapshot.destroy.has(cb),
+    );
+    // Detach the failed attempt before calling user code. A child can
+    // unsubscribe itself and a cleanup failure must not strand later hooks.
     this._restore(this._bootstrapCallbacks, snapshot.bootstrap);
     this._restore(this._bootstrapChildCallbacks, snapshot.bootstrapChild);
     this._restore(this._destroyCallbacks, snapshot.destroy);
     this._restore(this._destroyChildCallbacks, snapshot.destroyChild);
+    return this._runGuarded([children.reverse(), cleanup.reverse()]);
   }
 
   private _restore(target: Set<() => void>, snapshot: Set<() => void>): void {

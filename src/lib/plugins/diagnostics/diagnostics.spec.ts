@@ -403,21 +403,31 @@ describe("Plugin: Diagnostics", () => {
 });
 
 describe("diagnostics idempotency across a plugin reset (#30)", () => {
+  class DiagnosticsProbe extends Illuma {
+    static get enabled(): boolean {
+      return DiagnosticsProbe.hasDiagnostics();
+    }
+
+    static reset(): void {
+      DiagnosticsProbe.__resetPlugins();
+    }
+  }
+
   afterEach(() => {
-    (Illuma as any).__resetPlugins();
+    DiagnosticsProbe.reset();
   });
 
   it("re-enables diagnostics after __resetPlugins (no stale idempotency flag)", () => {
     builtIn.enableIllumaDiagnostics();
-    expect(Illuma.hasDiagnostics()).toBe(true);
+    expect(DiagnosticsProbe.enabled).toBe(true);
 
-    (Illuma as any).__resetPlugins();
-    expect(Illuma.hasDiagnostics()).toBe(false);
+    DiagnosticsProbe.reset();
+    expect(DiagnosticsProbe.enabled).toBe(false);
 
     // Before the fix this was a no-op (module-local flag stayed true), leaving
     // diagnostics silently disabled.
     builtIn.enableIllumaDiagnostics();
-    expect(Illuma.hasDiagnostics()).toBe(true);
+    expect(DiagnosticsProbe.enabled).toBe(true);
   });
 });
 

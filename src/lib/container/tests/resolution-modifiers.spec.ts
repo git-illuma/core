@@ -4,6 +4,108 @@ import { createTestFactory } from "../../testkit/helpers";
 import { injectDefer } from "../../utils/defer";
 import { NodeContainer } from "../container";
 
+describe.each([false, true])("factory injection plan (instant: %s)", (instant) => {
+  it("keeps absent self bindings separate from inherited single and multi values", () => {
+    const A = new NodeToken<number>("A");
+    const M = new MultiNodeToken<number>("M");
+    const host = new NodeToken<unknown>("host");
+    const members = new MultiNodeToken<unknown>("members");
+    const parent = new NodeContainer({ instant });
+    const child = parent.child({ instant });
+    parent.provide([A.withValue(1), M.withValue(2)]);
+    const read = () => [
+      nodeInject(A),
+      nodeInject(A, { self: true, optional: true }),
+      nodeInject(M, { self: true }),
+      nodeInject(M),
+      nodeInject(A, { skipSelf: true }),
+    ];
+    child.provide([host.withFactory(read), members.withFactory(read)]);
+    parent.bootstrap();
+    expect(child.get(host)).toEqual([1, null, [], [2], 1]);
+    expect(child.get(members)).toEqual([[1, null, [], [2], 1]]);
+    parent.destroy();
+  });
+
+  it("does not create a local singleton while checking self in a child", () => {
+    const A = new NodeToken<string>("A", { singleton: true, factory: () => "fallback" });
+    const host = new NodeToken<unknown>("host");
+    const parent = new NodeContainer({ instant });
+    parent.provide(A.withValue("parent"));
+    const child = parent.child({ instant });
+    child.provide(
+      host.withFactory(() => [
+        nodeInject(A, { self: true, optional: true }),
+        nodeInject(A),
+      ]),
+    );
+    parent.bootstrap();
+    expect(child.get(host)).toEqual([null, "parent"]);
+    expect(child.get(A)).toBe("parent");
+    parent.destroy();
+  });
+
+  it("keeps the already built root pool local to a late singleton", () => {
+    const A = new NodeToken<number>("A");
+    const late = new NodeToken<number>("late", {
+      singleton: true,
+      factory: () => nodeInject(A, { self: true }),
+    });
+    const parent = new NodeContainer({ instant });
+    parent.provide(A.withValue(42));
+    parent.bootstrap();
+    const child = parent.child({ instant });
+    child.provide(A.withValue(11));
+    child.bootstrap();
+    expect(child.get(late)).toBe(42);
+    expect(parent.get(late)).toBe(42);
+    parent.destroy();
+  });
+
+  it.each(["optional", "multi"])("rejects an untracked %s read", (kind) => {
+    const flag = new NodeToken<boolean>("flag");
+    const A = new NodeToken<number>("A");
+    const M = new MultiNodeToken<number>("M");
+    const read = () => {
+      if (nodeInject(flag) !== true) return null;
+      return kind === "optional" ? nodeInject(A, { optional: true }) : nodeInject(M);
+    };
+    const host = new NodeToken<unknown>("host");
+    const members = new MultiNodeToken<unknown>("members");
+    for (const token of [host, members]) {
+      const c = new NodeContainer({ instant });
+      c.provide([
+        flag.withValue(true),
+        A.withValue(1),
+        M.withValue(2),
+        token.withFactory(read),
+      ]);
+      if (instant) {
+        expect(() => c.bootstrap()).toThrow(/\[i500\]/);
+      } else {
+        c.bootstrap();
+        expect(() => (token === host ? c.get(host) : c.get(members))).toThrow(/\[i500\]/);
+      }
+      c.destroy();
+    }
+  });
+
+  it("keeps scanned optional and multi misses valid and required dependencies fail-fast", () => {
+    const A = new NodeToken<number>("A");
+    const M = new MultiNodeToken<number>("M");
+    const host = new NodeToken<unknown>("host");
+    const c = new NodeContainer({ instant });
+    c.provide(host.withFactory(() => [nodeInject(A, { optional: true }), nodeInject(M)]));
+    c.bootstrap();
+    expect(c.get(host)).toEqual([null, []]);
+    c.destroy();
+    const invalid = new NodeContainer({ instant });
+    invalid.provide(host.withFactory(() => nodeInject(A)));
+    expect(() => invalid.bootstrap()).toThrow(/\[i400\]/);
+    invalid.destroy();
+  });
+});
+
 describe("self:true on a multi token returns local-only members (#3)", () => {
   function parentChild() {
     const M = new MultiNodeToken<string>("RM_SELF_MULTI");

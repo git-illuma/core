@@ -697,12 +697,49 @@ describe("bootstrap() is atomic (rollback on a failed build)", () => {
     destroyRuns = 0;
 
     expect(() => c.bootstrap()).toThrow("boom");
+    expect(destroyRuns).toBe(1);
     boom = false;
     c.bootstrap();
+    expect(destroyRuns).toBe(1);
     c.destroy();
 
-    // A beforeDestroy from a never-completed bootstrap must not run on teardown.
-    expect(destroyRuns).toBe(1);
+    // Only the successful attempt's cleanup runs at final teardown.
+    expect(destroyRuns).toBe(2);
+  });
+
+  it("unwinds only new hooks in reverse order and preserves the build error", () => {
+    const c = new NodeContainer();
+    const existing = c.child();
+    const events: string[] = [];
+    const resource = new NodeToken<number>("resource");
+    const fail = new NodeToken<number>("fail");
+    let spawned: ReturnType<NodeContainer["child"]> | undefined;
+    c.provide([
+      resource.withFactory(() => {
+        const ref = nodeInject(LifecycleRef);
+        spawned = nodeInject(Injector).spawnChild();
+        ref.beforeDestroy(() => events.push("first"));
+        return 1;
+      }),
+      fail.withFactory(() => {
+        const ref = nodeInject(LifecycleRef);
+        if (nodeInject(resource) === 1) {
+          ref.beforeDestroy(() => {
+            events.push(spawned?.destroyed ? "child closed" : "child open");
+            throw new Error("cleanup failure");
+          });
+          throw new Error("factory failure");
+        }
+        return 2;
+      }),
+    ]);
+    events.length = 0;
+    expect(() => c.bootstrap()).toThrow("factory failure");
+    expect(events).toEqual(["child closed", "first"]);
+    expect(existing.destroyed).toBe(false);
+    c.destroy();
+    expect(existing.destroyed).toBe(true);
+    expect(events).toHaveLength(2);
   });
 
   it("rolls back child hooks from a child spawned during a failed build", () => {

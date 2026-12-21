@@ -120,23 +120,96 @@ class HomeBinding {
   }
 }
 
-/** @internal */
-export class TreeNodeSingle<T = any> {
+/** Shared wiring for single providers and individual multi factory members. */
+abstract class FactoryNode<P extends ProtoNodeSingle | ProtoNodeTransparent> {
+  constructor(public readonly proto: P) {}
+
   private readonly _transparentMap: Map<NodeBase<any>, TreeNodeTransparent> = new Map();
-  private readonly _transparentList: TreeNodeTransparent[] = [];
+  protected readonly _transparentList: TreeNodeTransparent[] = [];
   private readonly _transparentIndex = new Map<NodeBase<any>, number>();
 
   private readonly _deps: DependencyPool = new Map();
-  private readonly _depsList: TreeNode<any>[] = [];
+  protected readonly _depsList: TreeNode<any>[] = [];
   private readonly _depsIndex = new Map<NodeBase<any>, number>();
-  private readonly _depsTokens = new Set<NodeBase<any>>();
+  protected readonly _depsTokens: Set<NodeBase<any>> = new Set();
 
-  // skipSelf injections resolve to a different (upstream) node than a plain/self
-  // injection of the same token, so they need their own keyed-by-token storage.
+  private _selfDeps?: DependencyPool;
   private readonly _skipSelfDeps: DependencyPool = new Map();
-  private readonly _skipSelfList: TreeNode<any>[] = [];
+  protected readonly _skipSelfList: TreeNode<any>[] = [];
   private readonly _skipSelfIndex = new Map<NodeBase<any>, number>();
 
+  protected readonly _retriever = (
+    token: NodeBase<any>,
+    options?: iNodeInjectorOptions,
+  ): any => {
+    const self = options?.self ?? false;
+    const skipSelf = options?.skipSelf ?? false;
+    const deps = skipSelf ? this._skipSelfDeps : self ? this._selfDeps : this._deps;
+    const dep = deps?.get(token);
+    if (dep) return readNodeInstance(dep, self);
+
+    const transparent = this._transparentMap.get(token);
+    if (transparent) return transparent.instance;
+
+    // Only a *scanned* miss means "no provider". A different runtime branch
+    // must not silently lose an optional dependency or an entire plugin list.
+    if (options?.optional || token instanceof MultiNodeToken) {
+      for (const call of this.proto.injections) {
+        if (
+          call.token === token &&
+          !!call.self === self &&
+          !!call.skipSelf === skipSelf
+        ) {
+          return token instanceof MultiNodeToken ? [] : null;
+        }
+      }
+    }
+    const owner = "parent" in this.proto ? this.proto.parent.token : this.proto.token;
+    throw InjectionError.untracked(token, owner);
+  };
+
+  public addDependency(node: TreeNode<any>, options?: iNodeInjectorOptions): void {
+    if (node instanceof TreeNodeTransparent) {
+      const token = node.proto.parent.token;
+      const existing = this._transparentMap.get(token);
+      if (existing === node) return;
+      if (existing) existing.allocations--;
+
+      this._transparentMap.set(token, node);
+      upsertIndexedDependency(token, node, this._transparentIndex, this._transparentList);
+
+      this._depsTokens.add(token);
+    } else {
+      const token = node.proto.token;
+      const skipSelf = options?.skipSelf;
+      let deps = skipSelf ? this._skipSelfDeps : this._deps;
+      if (options?.self) {
+        if (!this._selfDeps) this._selfDeps = new Map();
+        deps = this._selfDeps;
+      }
+      const index = skipSelf ? this._skipSelfIndex : this._depsIndex;
+      const list = skipSelf ? this._skipSelfList : this._depsList;
+
+      // A local provider can serve both plain and self reads. Keep their
+      // lookup slots distinct but visit and count the dependency only once.
+      deps.set(token, node);
+      const position = index.get(token);
+      if (position !== undefined) {
+        const existing = list[position];
+        if (existing === node) return;
+        existing.allocations--;
+      }
+      upsertIndexedDependency(token, node, index, list);
+
+      this._depsTokens.add(token);
+    }
+
+    node.allocations++;
+  }
+}
+
+/** @internal */
+export class TreeNodeSingle<T = any> extends FactoryNode<ProtoNodeSingle<T>> {
   private readonly _home = new HomeBinding();
   private _instance: T | null = null;
   private _collected = false;
@@ -152,63 +225,13 @@ export class TreeNodeSingle<T = any> {
     return this._instance as T;
   }
 
-  private readonly _retriever = (
-    token: NodeBase<any>,
-    options?: iNodeInjectorOptions,
-  ): any => {
-    const optional = options ? options.optional : false;
-    const self = options?.self ?? false;
-    const skipSelf = options?.skipSelf ?? false;
-
-    const depNode = (skipSelf ? this._skipSelfDeps : this._deps).get(token);
-    if (depNode) return readNodeInstance(depNode, self);
-
-    const transparent = this._transparentMap.get(token);
-    if (transparent) return transparent.instance;
-
-    // A multi token always resolves to an array, never null (even when optional).
-    if (token instanceof MultiNodeToken) return [] as unknown as any;
-
-    if (optional) return null;
-    throw InjectionError.untracked(token, this.proto.token);
-  };
-
-  constructor(public readonly proto: ProtoNodeSingle<T>) {
+  constructor(proto: ProtoNodeSingle<T>) {
+    super(proto);
     if (proto.token === Injector) {
       // biome-ignore lint/style/noNonNullAssertion: Instantiate Injector immediately
       this._instance = proto.factory!() as unknown as T;
       this._resolved = true;
     }
-  }
-
-  public addDependency(node: TreeNode<any>, skipSelf = false): void {
-    if (node instanceof TreeNodeTransparent) {
-      const token = node.proto.parent.token;
-      const existing = this._transparentMap.get(token);
-      if (existing === node) return;
-      if (existing) existing.allocations--;
-
-      this._transparentMap.set(token, node);
-      upsertIndexedDependency(token, node, this._transparentIndex, this._transparentList);
-
-      this._depsTokens.add(token);
-    } else {
-      const token = node.proto.token;
-      const deps = skipSelf ? this._skipSelfDeps : this._deps;
-      const index = skipSelf ? this._skipSelfIndex : this._depsIndex;
-      const list = skipSelf ? this._skipSelfList : this._depsList;
-
-      const existing = deps.get(token);
-      if (existing === node) return;
-      if (existing) existing.allocations--;
-
-      deps.set(token, node);
-      upsertIndexedDependency(token, node, index, list);
-
-      this._depsTokens.add(token);
-    }
-
-    node.allocations++;
   }
 
   public collectPool(pool: InjectionPool, root?: TreeRootNode): void {
@@ -313,22 +336,7 @@ export class TreeNodeSingle<T = any> {
 }
 
 /** @internal */
-export class TreeNodeTransparent<T = any> {
-  private readonly _transparentMap: Map<NodeBase<any>, TreeNodeTransparent> = new Map();
-  private readonly _transparentList: TreeNodeTransparent[] = [];
-  private readonly _transparentIndex = new Map<NodeBase<any>, number>();
-
-  private readonly _deps: DependencyPool = new Map();
-  private readonly _depsList: TreeNode<any>[] = [];
-  private readonly _depsIndex = new Map<NodeBase<any>, number>();
-  private readonly _depsTokens = new Set<NodeBase<any>>();
-
-  // skipSelf injections resolve to a different (upstream) node than a plain/self
-  // injection of the same token; keep them in their own keyed-by-token storage.
-  private readonly _skipSelfDeps: DependencyPool = new Map();
-  private readonly _skipSelfList: TreeNode<any>[] = [];
-  private readonly _skipSelfIndex = new Map<NodeBase<any>, number>();
-
+export class TreeNodeTransparent<T = any> extends FactoryNode<ProtoNodeTransparent<T>> {
   private readonly _home = new HomeBinding();
   private _instance: T | null = null;
   private _collected = false;
@@ -339,59 +347,6 @@ export class TreeNodeTransparent<T = any> {
   public get instance(): T {
     if (!this._resolved) throw InjectionError.accessFailed();
     return this._instance as T;
-  }
-
-  private readonly _retriever = (
-    token: NodeBase<any>,
-    options?: iNodeInjectorOptions,
-  ): any => {
-    const optional = options ? options.optional : false;
-    const self = options?.self ?? false;
-    const skipSelf = options?.skipSelf ?? false;
-
-    const depNode = (skipSelf ? this._skipSelfDeps : this._deps).get(token);
-    if (depNode) return readNodeInstance(depNode, self);
-
-    const transparent = this._transparentMap.get(token);
-    if (transparent) return transparent.instance;
-
-    // A multi token always resolves to an array, never null (even when optional).
-    if (token instanceof MultiNodeToken) return [] as unknown as any;
-
-    if (optional) return null;
-    throw InjectionError.untracked(token, this.proto.parent.token);
-  };
-
-  constructor(public readonly proto: ProtoNodeTransparent<T>) {}
-
-  public addDependency(node: TreeNode<any>, skipSelf = false): void {
-    if (node instanceof TreeNodeTransparent) {
-      const token = node.proto.parent.token;
-      const existing = this._transparentMap.get(token);
-      if (existing === node) return;
-      if (existing) existing.allocations--;
-
-      this._transparentMap.set(token, node);
-      upsertIndexedDependency(token, node, this._transparentIndex, this._transparentList);
-
-      this._depsTokens.add(token);
-    } else {
-      const token = node.proto.token;
-      const deps = skipSelf ? this._skipSelfDeps : this._deps;
-      const index = skipSelf ? this._skipSelfIndex : this._depsIndex;
-      const list = skipSelf ? this._skipSelfList : this._depsList;
-
-      const existing = deps.get(token);
-      if (existing === node) return;
-      if (existing) existing.allocations--;
-
-      deps.set(token, node);
-      upsertIndexedDependency(token, node, index, list);
-
-      this._depsTokens.add(token);
-    }
-
-    node.allocations++;
   }
 
   public collectPool(pool: InjectionPool, root?: TreeRootNode): void {
@@ -579,11 +534,9 @@ export class TreeNodeMulti<T = any> {
         const dep = this._depsList[i];
         dep.instantiate(homePool, homeRoot);
 
-        if (dep instanceof TreeNodeSingle) {
-          this._members.push(dep.instance);
-        } else if (dep instanceof TreeNodeMulti) {
+        if ("localInstance" in dep) {
           this._members.push(...dep.instance);
-        } else if (dep instanceof TreeNodeTransparent) {
+        } else {
           this._members.push(dep.instance);
         }
       }
@@ -627,7 +580,7 @@ export type TreeNode<T = any> =
  * `self` is a no-op for single/transparent nodes.
  */
 export function readNodeInstance(node: TreeNode, localOnly: boolean): any {
-  if (localOnly && node instanceof TreeNodeMulti) return node.localInstance;
+  if (localOnly && "localInstance" in node) return node.localInstance;
   return node.instance;
 }
 
