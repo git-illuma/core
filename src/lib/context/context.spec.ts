@@ -13,6 +13,14 @@ describe("InjectionContext", () => {
   });
 
   describe("open", () => {
+    it("preserves the context receiver of a custom injector", () => {
+      const token = new NodeToken<boolean>("receiver");
+      InjectionContext.open(function (this: unknown) {
+        return this === InjectionContext;
+      });
+      expect(nodeInject(token)).toBe(true);
+    });
+
     it("should open context with injector", () => {
       const mockInjector = mock();
       InjectionContext.open(mockInjector);
@@ -207,6 +215,56 @@ describe("InjectionContext", () => {
   });
 
   describe("InjectionContext scanners", () => {
+    it("keeps a scanner that closes its frame from writing into the factory scan", () => {
+      const dep = new NodeToken<number>("factory");
+      const stray = new NodeToken<number>("scanner");
+      const logger = spyOn(Illuma.logger, "error").mockImplementation(() => {});
+      Illuma.extendContextScanner({
+        scan() {
+          InjectionContext.closeAndReport();
+          nodeInject(stray);
+          throw new Error("failed scanner");
+        },
+      });
+      try {
+        InjectionContext.open(() => 1);
+        const calls = InjectionContext.scan(() => nodeInject(dep));
+        expect(Array.from(calls, (call) => call.token)).toEqual([dep]);
+        expect(nodeInject(dep)).toBe(1);
+        expect(InjectionContext.closeAndReport().size).toBe(1);
+        expect(logger).toHaveBeenCalledTimes(1);
+      } finally {
+        logger.mockRestore();
+        (Illuma as unknown as { __resetPlugins: () => void }).__resetPlugins();
+      }
+    });
+
+    it("restores the outer injector between scratch cleanup hooks", () => {
+      const dep = new NodeToken<number>("outer");
+      const logger = spyOn(Illuma.logger, "error").mockImplementation(() => {});
+      const observed: number[] = [];
+      try {
+        InjectionContext.instantiate(
+          () => {
+            InjectionContext.scan(() => {
+              const lifecycle = nodeInject(LifecycleRef);
+              lifecycle.beforeDestroy(() => observed.push(nodeInject(dep)));
+              lifecycle.beforeDestroy(() => {
+                InjectionContext.open(() => 2);
+                throw new Error("hook failed");
+              });
+            });
+            observed.push(nodeInject(dep));
+          },
+          () => 1,
+        );
+        expect(observed).toEqual([1, 1]);
+        expect(logger).toHaveBeenCalledTimes(1);
+      } finally {
+        logger.mockRestore();
+      }
+    });
+
     it("drops direct injections from a failed scanner without losing factory records", () => {
       const dep = new NodeToken<number>("factory");
       const stray = new NodeToken<number>("failed scanner");

@@ -1027,6 +1027,22 @@ describe("lifecycle callback leak (#16)", () => {
     }
   });
 
+  it("releases completed promises when the getter is dropped and the child is live", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const injector = parent.get(Injector);
+    async function useOnce() {
+      const pending = injectGroupAsync(() => [], { injector })();
+      await pending;
+      return new WeakRef(pending);
+    }
+    try {
+      await expectReleased(await Promise.all(Array.from({ length: batchSize }, useOnce)));
+    } finally {
+      parent.destroy();
+    }
+  });
+
   it.each(["child", "parent"])(
     "releases a cached injector when its %s is destroyed",
     async (owner) => {

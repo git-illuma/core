@@ -132,7 +132,7 @@ abstract class InjectionContextBase {
     const outerDepth = injectionContextState.stack.length;
     const scanInjector: InjectorFn = (token) => {
       if (token !== LifecycleRef) return SHAPE_SHIFTER;
-      scratch ??= new LifecycleRefImpl();
+      scratch ??= new ScanLifecycle();
       return scratch;
     };
     InjectionContextBase.open(scanInjector);
@@ -154,6 +154,10 @@ abstract class InjectionContextBase {
         // Commit a scanner's direct nodeInject calls only if it completes.
         InjectionContextBase.open(scanInjector);
         const direct = InjectionContextBase._calls;
+        // A plugin may call close() without a matching open(). Keep the
+        // factory and its callers off the stack visible to the plugin.
+        const suspended = injectionContextState.stack;
+        injectionContextState.stack = [];
         try {
           const scanned = scanner.scan(factory);
           for (const node of scanned) direct.add(node);
@@ -166,9 +170,9 @@ abstract class InjectionContextBase {
             err,
           );
         } finally {
-          // A scanner may have opened a nested context before throwing.
-          // The next scanner must see the original factory's frame.
-          closeToDepth(outerDepth + 1);
+          // Discard any abandoned plugin frames and restore the factory.
+          injectionContextState.stack = suspended;
+          InjectionContextBase.close();
         }
       }
 
@@ -262,6 +266,19 @@ abstract class InjectionContextBase {
 
 function closeToDepth(depth: number): void {
   while (injectionContextState.stack.length > depth) InjectionContextBase.close();
+}
+
+// A failed dry-run cleanup can leave an injection frame open. Restore the
+// caller before the next hook runs, even when both belong to the same scan.
+class ScanLifecycle extends LifecycleRefImpl {
+  protected override _invokeHook(callback: () => void): void {
+    const depth = injectionContextState.stack.length;
+    try {
+      callback();
+    } finally {
+      closeToDepth(depth);
+    }
+  }
 }
 
 function reportScanError(message: string, error: unknown): void {

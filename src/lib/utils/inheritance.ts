@@ -145,7 +145,9 @@ export function injectEntryAsync<T>(
 
 interface iCachedLoad<T> {
   child: NodeContainer | null;
-  pending?: Promise<T>;
+  // The child holds this entry until teardown. Only a live getter should
+  // keep its promise (and any attached request context) reachable.
+  pending?: WeakMap<() => Promise<T>, Promise<T>>;
   resolve?: (result: Promise<T>) => void;
   reject?: (error: unknown) => void;
 }
@@ -178,22 +180,24 @@ function createSubContainerCache<T>(
 
   let cache: iCachedLoad<T> | null = null;
 
-  return () => {
+  const load = (): Promise<T> => {
     if (parent.destroyed) throw InjectionError.destroyed();
     // A consumer can destroy the child through its injector while the parent lives.
     if (cache && (!cache.child || cache.child.destroyed)) cache = null;
     if (cache) {
       const active = cache;
-      if (active.pending) return active.pending;
+      const cached = active.pending?.get(load);
+      if (cached) return cached;
       // A synchronous subscriber can call back before the loader returns its
       // promise. Only that path needs a placeholder to share the same result.
-      active.pending = new Promise<T>((resolve, reject) => {
+      const shared = new Promise<T>((resolve, reject) => {
         active.resolve = resolve;
         active.reject = reject;
       });
       // Match the cached rejection policy even if config fails synchronously.
-      active.pending.catch(() => {});
-      return active.pending;
+      shared.catch(() => {});
+      active.pending = new WeakMap().set(load, shared);
+      return shared;
     }
 
     const attempt: iCachedLoad<T> | null = withCache ? { child: null } : null;
@@ -231,10 +235,12 @@ function createSubContainerCache<T>(
       attempt.resolve = undefined;
       attempt.reject = undefined;
     }
-    const shared = attempt.pending ?? pending;
-    attempt.pending = attempt.child ? shared : undefined;
+    const shared = attempt.pending?.get(load) ?? pending;
+    if (attempt.child) attempt.pending ??= new WeakMap().set(load, shared);
+    else attempt.pending = undefined;
     return shared;
   };
+  return load;
 }
 
 function disposeFailedChild(child: NodeContainer): void {

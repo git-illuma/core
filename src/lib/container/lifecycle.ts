@@ -128,6 +128,10 @@ export class LifecycleRefImpl {
     if (errors.length) throw errors[0];
   }
 
+  protected _invokeHook(callback: () => void): void {
+    callback();
+  }
+
   /**
    * Runs every callback in each group, isolating throws, and returns the
    * collected errors (empty if none threw). Groups run in the order given.
@@ -137,7 +141,7 @@ export class LifecycleRefImpl {
     for (const group of groups) {
       for (const cb of group) {
         try {
-          cb();
+          this._invokeHook(cb);
         } catch (e) {
           errors.push(e);
         }

@@ -80,8 +80,9 @@ export function nodeInject<
     });
   }
 
-  const injector = InjectionContext.injector;
-  return injector ? injector(token, options) : SHAPE_SHIFTER;
+  return InjectionContext.injector
+    ? InjectionContext.injector(token, options)
+    : SHAPE_SHIFTER;
 }
 
 /**
