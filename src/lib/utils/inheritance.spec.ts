@@ -72,6 +72,33 @@ describe("injectAsync", () => {
     }
   });
 
+  it("preserves multi inference when the getter result is a union", async () => {
+    const tags = new MultiNodeToken<string>("tags");
+    type MaybeAsync = () => string[] | Promise<string[]>;
+    type Optional = () => Promise<string[]> | undefined;
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    try {
+      const options = { injector: parent.get(Injector), config: [tags.withValue("tag")] };
+      const manual: MaybeAsync = injectAsync(() => new Promise((r) => r(tags)), options);
+      const optional: Optional = injectAsync(() => new Promise((r) => r(tags)), options);
+      const inferred: MaybeAsync = injectAsync(
+        async () => new MultiNodeToken("tags"),
+        options,
+      );
+      const inferredOptional: Optional = injectAsync(
+        async () => new MultiNodeToken("tags"),
+        options,
+      );
+      expect(await manual()).toEqual(["tag"]);
+      expect(await optional()).toEqual(["tag"]);
+      expect(await inferred()).toEqual([]);
+      expect(await inferredOptional()).toEqual([]);
+    } finally {
+      parent.destroy();
+    }
+  });
+
   it("should inject class dependency", async () => {
     const parent = new NodeContainer();
 
@@ -746,39 +773,45 @@ describe("async injection failure handling (#5 / #29)", () => {
     }
   });
 
-  it("preserves the loader error even if cleanup and its logger throw", async () => {
-    const parent = new NodeContainer();
-    parent.bootstrap();
-    const failed = new Error("bootstrap hook");
-    const cleanup = mock(() => {
-      throw new Error("cleanup");
-    });
-    const reporter = spyOn(Illuma.logger, "error").mockImplementation(() => {
-      throw new Error("reporter");
-    });
-    const token = new NodeToken<number>("failing child");
-    const load = injectGroupAsync(
-      () => [
-        token.withFactory(() => {
-          const lifecycle = nodeInject(LifecycleRef);
-          lifecycle.afterBootstrap(() => {
-            lifecycle.beforeDestroy(cleanup);
-            throw failed;
-          });
-          return 1;
-        }),
-      ],
-      { injector: parent.get(Injector), withCache: false },
-    );
-    try {
-      await expect(load()).rejects.toBe(failed);
-      parent.destroy();
-      expect(cleanup).toHaveBeenCalledTimes(1);
-      expect(reporter).toHaveBeenCalledTimes(1);
-    } finally {
-      reporter.mockRestore();
-    }
-  });
+  it.each(["throw", "reject"])(
+    "preserves the loader error after cleanup failure (logger: %s)",
+    async (mode) => {
+      const parent = new NodeContainer();
+      parent.bootstrap();
+      const failed = new Error("bootstrap hook");
+      const cleanup = mock(() => {
+        throw new Error("cleanup");
+      });
+      const reporter = spyOn(Illuma.logger, "error").mockImplementation(() => {
+        if (mode === "reject") return Promise.reject(new Error("reporter"));
+        throw new Error("reporter");
+      });
+      const token = new NodeToken<number>("failing child");
+      const load = injectGroupAsync(
+        () => [
+          token.withFactory(() => {
+            const lifecycle = nodeInject(LifecycleRef);
+            lifecycle.afterBootstrap(() => {
+              lifecycle.beforeDestroy(cleanup);
+              throw failed;
+            });
+            return 1;
+          }),
+        ],
+        { injector: parent.get(Injector), withCache: false },
+      );
+      try {
+        await expect(load()).rejects.toBe(failed);
+        // Give the runtime a turn to surface unhandled logger rejections.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        parent.destroy();
+        expect(cleanup).toHaveBeenCalledTimes(1);
+        expect(reporter).toHaveBeenCalledTimes(1);
+      } finally {
+        reporter.mockRestore();
+      }
+    },
+  );
 
   it.each([true, false])(
     "detaches children after a config error (cache: %s)",

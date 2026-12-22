@@ -14,11 +14,11 @@ type MaybeAsyncFactory<T> = () => T | Promise<T>;
 // TypeScript uses the first overload to type both new Promise(resolve => ...)
 // and the absent rejection handler of .then(). Only supply a multi token
 // when the expected result can be an array, or there is no expected type.
-// Extract<Expected, never> captures the expected promise for inference only.
-// It contributes no values, even when the getter allows a wider result.
+// Capture the whole getter so unions around or inside Promise stay intact.
+// Extract<Expected, never> contributes no values to the return type.
 type MultiLoaderToken<T, Expected> = [Expected] extends [never]
   ? MultiNodeToken<T>
-  : Promise<T[]> extends Expected
+  : (() => Promise<T[]>) extends Expected
     ? MultiNodeToken<T>
     : never;
 
@@ -91,7 +91,7 @@ export function injectGroupAsync(
 export function injectAsync<T, Expected = never>(
   fn: () => MultiNodeToken<T> | Promise<MultiLoaderToken<T, Expected>>,
   opts?: iInjectionOptions,
-): () => Promise<T[]> | Extract<Expected, never>;
+): (() => Promise<T[]>) | Extract<Expected, never>;
 export function injectAsync<T>(
   fn: MaybeAsyncFactory<MultiNodeToken<T>>,
   opts?: iInjectionOptions,
@@ -225,7 +225,12 @@ function disposeFailedChild(child: NodeContainer): void {
   } catch (error) {
     // Never replace the build error or reject the detached cleanup promise.
     try {
-      Illuma.logger.error("[Illuma] Failed to clean up async child", error);
+      const report = Illuma.logger.error(
+        "[Illuma] Failed to clean up async child",
+        error,
+      );
+      // A void logger may be implemented by an async function.
+      void Promise.resolve(report).catch(() => {});
     } catch {
       // Custom loggers may throw.
     }
