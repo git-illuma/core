@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
-import { NodeToken } from "../api";
+import { LifecycleRef } from "../container/lifecycle";
+import { type InjectorFn, NodeToken } from "../api";
 import { InjectionError } from "../errors";
 import { Illuma } from "../global";
 import type { iContextScanner } from "../plugins/context/types";
@@ -80,6 +81,16 @@ describe("InjectionContext", () => {
   });
 
   describe("scan", () => {
+    it("returns a destroyed lifecycle on the first lookup after a scan", () => {
+      let saved!: InjectorFn;
+      InjectionContext.scan(() => {
+        saved = InjectionContext.injector!;
+      });
+      const lifecycle = saved(LifecycleRef);
+      expect(lifecycle.destroyed).toBe(true);
+      expect(saved(LifecycleRef)).toBe(lifecycle);
+    });
+
     it("should scan factory and return injection calls", () => {
       const token1 = new NodeToken("token1");
       const token2 = new NodeToken("token2");

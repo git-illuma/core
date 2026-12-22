@@ -125,11 +125,17 @@ abstract class InjectionContextBase {
     // shape-shifter meant the documented `beforeDestroy` escape hatch silently
     // registered nothing, so even correct code could not undo it. Hand out a
     // scratch lifecycle instead; every other token stays a shape-shifter.
-    const scratch = new LifecycleRefImpl();
-
-    InjectionContextBase.open((token) =>
-      token === LifecycleRef ? scratch : SHAPE_SHIFTER,
-    );
+    let scratch: LifecycleRefImpl | undefined;
+    let finished = false;
+    InjectionContextBase.open((token) => {
+      if (token !== LifecycleRef) return SHAPE_SHIFTER;
+      if (!scratch) {
+        scratch = new LifecycleRefImpl();
+        // Plugins can retain the injector beyond the end of the scan.
+        if (finished) scratch.destroy();
+      }
+      return scratch;
+    });
     const baseDepth = injectionContextState.stack.length;
 
     // close() must run on every path: a throwing context scanner would
@@ -168,8 +174,9 @@ abstract class InjectionContextBase {
       // The instance this scan built is discarded the moment it ends, so its
       // teardown has to run now: nothing will ever be able to run it later.
       // Closed first, so a hook that injects sees the outer context restored.
+      finished = true;
       try {
-        scratch.destroy();
+        scratch?.destroy();
       } catch (err) {
         Illuma.logger.error(
           "[Illuma] A teardown hook registered during a dependency scan threw:",
