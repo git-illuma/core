@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, NodeToken, nodeInject } from "../api";
+import { NodeContainer } from "../container";
 import { InjectionError } from "../errors";
 import {
   isNotTransparentProto,
@@ -13,6 +14,34 @@ import {
   TreeNodeTransparent,
   TreeRootNode,
 } from "./tree-node";
+
+describe("lazy middleware discovery", () => {
+  it.each(["single", "multi"])(
+    "retries a %s lookup after chain assembly fails",
+    (kind) => {
+      let fail = true;
+      class Host extends NodeContainer {
+        protected override collectMiddlewares() {
+          if (fail) throw new Error("chain unavailable");
+          return super.collectMiddlewares();
+        }
+      }
+      const root = new Host({ instant: false });
+      const single = new NodeToken<number>("single");
+      const multi = new MultiNodeToken<number>("multi");
+      root.provide([single.withValue(7), multi.withValue(7)]);
+      root.bootstrap();
+      const read = () => (kind === "single" ? root.get(single) : root.get(multi)[0]);
+      try {
+        expect(read).toThrow("chain unavailable");
+        fail = false;
+        expect(read()).toBe(7);
+      } finally {
+        root.destroy();
+      }
+    },
+  );
+});
 
 describe("ProtoNodeSingle", () => {
   it("should create with token and factory", () => {

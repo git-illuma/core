@@ -4,11 +4,24 @@ import { extractToken } from "../api/token-utils";
 import { NodeContainer } from "../container";
 import { LifecycleRef } from "../container/lifecycle";
 import { InjectionError } from "../errors";
+import { Illuma } from "../global/global";
 import type { Ctor, Provider, Token } from "../provider/types";
 import type { iInjector } from "./injector";
 import { Injector } from "./injector";
 
 type MaybeAsyncFactory<T> = () => T | Promise<T>;
+
+// TypeScript uses the first overload to type both new Promise(resolve => ...)
+// and the absent rejection handler of .then(). Only supply a multi token
+// when the expected result can be an array, or there is no expected type.
+// Capture the whole getter so unions around or inside Promise stay intact.
+// Extract<Expected, never> contributes no values to the return type.
+type MultiLoaderToken<T, Expected> = [Expected] extends [never]
+  ? MultiNodeToken<T>
+  : (() => Promise<T[]>) extends Expected
+    ? MultiNodeToken<T>
+    : never;
+
 interface iInjectionOptions {
   /**
    * Whether to cache the result of the injection function
@@ -75,6 +88,10 @@ export function injectGroupAsync(
  * @param fn - A function that returns a token, constructor, or a promise resolving to one
  * @returns A function that returns a promise resolving to the injected instance(s)
  */
+export function injectAsync<T, Expected = never>(
+  fn: () => MultiNodeToken<T> | Promise<MultiLoaderToken<T, Expected>>,
+  opts?: iInjectionOptions,
+): (() => Promise<T[]>) | Extract<Expected, never>;
 export function injectAsync<T>(
   fn: MaybeAsyncFactory<MultiNodeToken<T>>,
   opts?: iInjectionOptions,
@@ -147,22 +164,26 @@ function createSubContainerCache<T>(
   opts: iInjectionOptions | undefined,
   factoryFn: (subContainer: NodeContainer) => Promise<T>,
 ): () => Promise<T> {
-  const injector = opts?.injector ?? nodeInject(Injector);
+  const explicit = opts?.injector;
+  const injector = explicit ?? nodeInject(Injector);
   const { container: parent } = injector;
-  const lifecycle = opts?.injector
-    ? opts.injector.get(LifecycleRef)
-    : nodeInject(LifecycleRef);
+  const lifecycle = explicit ? explicit.get(LifecycleRef) : nodeInject(LifecycleRef);
   const withCache = opts?.withCache ?? true;
 
   const factory = (): Promise<T> => {
     const subContainer = new NodeContainer({ parent });
-    if (opts?.config) subContainer.provide(opts.config);
-    // Tear down the sub-container if the async build rejects, so repeated
-    // attempts don't accumulate dead scopes on the parent's lifecycle.
-    return factoryFn(subContainer).catch((err) => {
-      if (!subContainer.destroyed) subContainer.destroy();
+    try {
+      const config = opts?.config;
+      if (config) subContainer.provide(config);
+      return factoryFn(subContainer).catch((err) => {
+        disposeFailedChild(subContainer);
+        throw err;
+      });
+    } catch (err) {
+      // Construction already registered the child with its parent.
+      disposeFailedChild(subContainer);
       throw err;
-    });
+    }
   };
 
   if (!withCache) {
@@ -186,9 +207,32 @@ function createSubContainerCache<T>(
     // Evict a rejected attempt so a later call retries with a fresh sub-container
     // instead of replaying the cached rejection. This also marks the promise as
     // handled, so a fire-and-forget rejection isn't reported as unhandled.
-    pending.catch(() => {
-      if (cache === pending) cache = null;
-    });
+    // A detached observer must not adopt a successful result again.
+    pending.then(
+      () => {},
+      () => {
+        if (cache === pending) cache = null;
+      },
+    );
     return cache;
   };
+}
+
+function disposeFailedChild(child: NodeContainer): void {
+  if (child.destroyed) return;
+  try {
+    child.destroy();
+  } catch (error) {
+    // Never replace the build error or reject the detached cleanup promise.
+    try {
+      const report = Illuma.logger.error(
+        "[Illuma] Failed to clean up async child",
+        error,
+      );
+      // A void logger may be implemented by an async function.
+      void Promise.resolve(report).catch(() => {});
+    } catch {
+      // Custom loggers may throw.
+    }
+  }
 }

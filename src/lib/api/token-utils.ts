@@ -1,6 +1,7 @@
 import { InjectionError } from "../errors";
+import { Illuma } from "../global/global";
 import type { Token } from "../provider";
-import { getInjectableToken, isInjectable } from "./decorator";
+import { isConstructor } from "./decorator";
 import { MultiNodeToken, NodeToken } from "./token";
 
 /**
@@ -39,12 +40,10 @@ export function extractToken<T>(
   if (isNodeBase<T>(provider)) return provider;
 
   if (typeof provider === "function") {
-    if (!isInjectable<T>(provider)) {
-      if (isAlias) throw InjectionError.invalidAlias(provider);
-      throw InjectionError.invalidCtor(provider);
-    }
-
-    return getInjectableToken<T>(provider);
+    const token = isConstructor(provider) && Illuma._classRegistry.get(provider);
+    if (token) return token;
+    if (isAlias) throw InjectionError.invalidAlias(provider);
+    throw InjectionError.invalidCtor(provider);
   }
 
   if (isAlias) throw InjectionError.invalidAlias(provider);

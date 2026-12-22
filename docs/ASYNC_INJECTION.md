@@ -54,7 +54,7 @@ All utilities support:
 - ✅ Async factory functions
 - ✅ Dynamic imports for code splitting
 - ✅ Optional caching
-- ✅ Full type inference
+- ✅ Type inference for providers
 - ✅ Additional dependencies configuration
 - ✅ Parent container access
 - ✅ Optional explicit injector context
@@ -85,7 +85,7 @@ import { injectAsync, NodeInjectable } from '@illuma/core';
 class UserService {
   // Lazy-load a heavy analytics module
   private readonly getAnalytics = injectAsync(
-    () => import('./analytics').then((m) => m.AnalyticsService)
+    async () => (await import('./analytics')).AnalyticsService
   );
 
   public async trackUserAction(userId: string, action: string) {
@@ -106,7 +106,7 @@ Reduce initial bundle size by loading heavy dependencies on-demand:
 @NodeInjectable()
 class ReportGenerator {
   private readonly getPdfEngine = injectAsync(
-    () => import('./pdf-engine').then((m) => m.PdfEngine)
+    async () => (await import('./pdf-engine')).PdfEngine
   );
 
   public async generateReport(data: ReportData) {
@@ -118,16 +118,20 @@ class ReportGenerator {
 
 #### Conditional Dependencies
 
-Load different implementations based on runtime conditions:
+Use the shared interface of the two storage implementations as the value type.
 
 ```typescript
+interface StorageBackend {
+  save(key: string, data: any): Promise<void>;
+}
+
 @NodeInjectable()
 class StorageService {
-  private readonly getStorage = injectAsync(async () => {
+  private readonly getStorage = injectAsync<StorageBackend>(async () => {
     if (process.env.NODE_ENV === 'production') {
-      return import('./s3-storage').then((m) => m.S3Storage);
+      return (await import('./s3-storage')).S3Storage;
     } else {
-      return import('./local-storage').then((m) => m.LocalStorage);
+      return (await import('./local-storage')).LocalStorage;
     }
   });
 
@@ -140,7 +144,8 @@ class StorageService {
 
 ### Type safety
 
-`injectAsync` provides full type inference:
+`injectAsync` infers the instance type from a constructor and the value type
+from a token. A multi token produces an array.
 
 ```typescript
 // Single token - infers Logger
@@ -156,6 +161,23 @@ const plugins = await getPlugins();
 const getService = injectAsync(async () => MyService);
 const service = await getService();
 ```
+
+When a getter declares its result type, TypeScript can use that context
+to check a lazy selection made with `.then()`. The type-only import keeps
+the module lazy.
+
+```typescript
+import type { PdfEngine } from './pdf-engine';
+
+const getPdf: () => Promise<PdfEngine> = injectAsync(
+  () => import('./pdf-engine').then(m => m.PdfEngine)
+);
+```
+
+For an unannotated getter or an explicit `injectAsync<PdfEngine>` call,
+select the constructor after `await import()` as in the code splitting
+example. With `.then()`, TypeScript can infer an extra multi-token branch
+from the missing rejection handler.
 
 ### Caching behavior
 
@@ -564,7 +586,7 @@ class RequestHandler {
 @NodeInjectable()
 class ReportService {
   private readonly getReportEngine = injectAsync(
-    () => import('./report-engine').then((m) => m.ReportEngine)
+    async () => (await import('./report-engine')).ReportEngine
   );
 
   public async generateReport() {

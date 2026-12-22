@@ -1,14 +1,102 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../api";
-import { NodeContainer } from "../container";
+import { LifecycleRef, NodeContainer } from "../container";
 import { InjectionError } from "../errors";
+import { Illuma } from "../global";
 import { injectAsync, injectEntryAsync, injectGroupAsync } from "./inheritance";
+import { Injector } from "./injector";
 
 describe("injectAsync", () => {
   it("should throw when called outside injection context", () => {
     expect(() => injectAsync(() => new NodeToken<string>("test"))).toThrow(
       InjectionError,
     );
+  });
+
+  it("infers lazy module selections from the expected getter type", async () => {
+    @NodeInjectable()
+    class Service {
+      readonly value = 42;
+    }
+    const single = new NodeToken<string>("one", { factory: () => "ok" });
+    const multi = new MultiNodeToken<string>("tags");
+    const load = () => Promise.resolve({ Service, single, multi });
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    try {
+      const getters = parent.produce(() => {
+        const service: () => Promise<Service> = injectAsync(() =>
+          load().then((m) => m.Service),
+        );
+        const one: () => Promise<string> = injectAsync(async () =>
+          load().then((m) => m.single),
+        );
+        const opts = { config: [multi.withValue("tag")] };
+        const many = injectAsync(() => load().then((m) => m.multi), opts);
+        many satisfies () => Promise<string[]>;
+        const manual: () => Promise<string[]> = injectAsync(
+          () => new Promise((r) => r(multi)),
+          opts,
+        );
+        const explicit = injectAsync<string>(
+          async () => new Promise((r) => r(multi)),
+          opts,
+        );
+        explicit satisfies typeof manual;
+        const optional = injectAsync(
+          () => new Promise((r) => r(multi)),
+          opts,
+        ) satisfies () => Promise<string[] | undefined>;
+        optional satisfies typeof manual;
+        const broad = injectAsync(() => multi, opts) satisfies () => Promise<any>;
+        // @ts-expect-error A broad context must not erase the token's element type.
+        broad satisfies () => Promise<number[]>;
+        // @ts-expect-error A single token cannot supply a number.
+        const wrong: () => Promise<number> = injectAsync(() =>
+          load().then((m) => m.single),
+        );
+        const pick = Math.random() > 0.5;
+        // @ts-expect-error A promise branch cannot change a single value to an array.
+        injectAsync<string>(() => (pick ? single : new Promise((r) => r(multi))));
+        // @ts-expect-error Both branches must agree on single vs multi.
+        injectAsync(() => load().then((m) => (pick ? m.single : m.multi)));
+        return { service, one, many, manual, explicit };
+      });
+      expect(await getters.service()).toBeInstanceOf(Service);
+      expect(await getters.one()).toBe("ok");
+      expect(await getters.many()).toEqual(["tag"]);
+      expect(await getters.manual()).toEqual(["tag"]);
+      expect(await getters.explicit()).toEqual(["tag"]);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it("preserves multi inference when the getter result is a union", async () => {
+    const tags = new MultiNodeToken<string>("tags");
+    type MaybeAsync = () => string[] | Promise<string[]>;
+    type Optional = () => Promise<string[]> | undefined;
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    try {
+      const options = { injector: parent.get(Injector), config: [tags.withValue("tag")] };
+      const manual: MaybeAsync = injectAsync(() => new Promise((r) => r(tags)), options);
+      const optional: Optional = injectAsync(() => new Promise((r) => r(tags)), options);
+      const inferred: MaybeAsync = injectAsync(
+        async () => new MultiNodeToken("tags"),
+        options,
+      );
+      const inferredOptional: Optional = injectAsync(
+        async () => new MultiNodeToken("tags"),
+        options,
+      );
+      expect(await manual()).toEqual(["tag"]);
+      expect(await optional()).toEqual(["tag"]);
+      expect(await inferred()).toEqual([]);
+      expect(await inferredOptional()).toEqual([]);
+    } finally {
+      parent.destroy();
+    }
   });
 
   it("should inject class dependency", async () => {
@@ -667,6 +755,89 @@ describe("injectEntryAsync", () => {
 });
 
 describe("async injection failure handling (#5 / #29)", () => {
+  it("reads the injector once so the load and its lifetime have the same parent", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const injector = parent.get(Injector);
+    let reads = 0;
+    try {
+      const load = injectGroupAsync(() => [], {
+        get injector() {
+          return ++reads === 1 ? injector : undefined;
+        },
+      });
+      await load();
+      expect(reads).toBe(1);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it.each(["throw", "reject"])(
+    "preserves the loader error after cleanup failure (logger: %s)",
+    async (mode) => {
+      const parent = new NodeContainer();
+      parent.bootstrap();
+      const failed = new Error("bootstrap hook");
+      const cleanup = mock(() => {
+        throw new Error("cleanup");
+      });
+      const reporter = spyOn(Illuma.logger, "error").mockImplementation(() => {
+        if (mode === "reject") return Promise.reject(new Error("reporter"));
+        throw new Error("reporter");
+      });
+      const token = new NodeToken<number>("failing child");
+      const load = injectGroupAsync(
+        () => [
+          token.withFactory(() => {
+            const lifecycle = nodeInject(LifecycleRef);
+            lifecycle.afterBootstrap(() => {
+              lifecycle.beforeDestroy(cleanup);
+              throw failed;
+            });
+            return 1;
+          }),
+        ],
+        { injector: parent.get(Injector), withCache: false },
+      );
+      try {
+        await expect(load()).rejects.toBe(failed);
+        // Give the runtime a turn to surface unhandled logger rejections.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        parent.destroy();
+        expect(cleanup).toHaveBeenCalledTimes(1);
+        expect(reporter).toHaveBeenCalledTimes(1);
+      } finally {
+        reporter.mockRestore();
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "detaches children after a config error (cache: %s)",
+    (withCache) => {
+      const parent = new NodeContainer();
+      parent.bootstrap();
+      const injector = parent.get(Injector);
+      const hooks = (parent as any)._lifecycle._destroyChildCallbacks as Set<unknown>;
+      const initial = hooks.size;
+      const token = new NodeToken<number>("duplicate");
+      const load = injectGroupAsync(() => [], {
+        injector,
+        withCache,
+        config: [token.withValue(1), token.withValue(2)],
+      });
+      try {
+        for (let i = 0; i < 3; i++) {
+          expect(load).toThrow(InjectionError);
+          expect(hooks.size).toBe(initial);
+        }
+      } finally {
+        parent.destroy();
+      }
+    },
+  );
+
   it("evicts a cached rejection so a later call retries with a fresh attempt (#5)", async () => {
     const parent = new NodeContainer();
 
