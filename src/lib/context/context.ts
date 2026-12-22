@@ -139,19 +139,35 @@ abstract class InjectionContextBase {
       return scratch;
     };
     const calls = new Set<iInjectionNode<any>>();
+    const previous = enterFrame(scanInjector, calls);
     try {
       try {
-        runIsolated(factory, scanInjector, calls);
+        factory();
       } catch {
         // No-op: dry-run, unresolved injections are expected here
+      } finally {
+        // A dry run can stop after opening or closing a nested context.
+        if (injectionContextState.calls !== calls) {
+          injectionContextState.stack.length = 0;
+          injectionContextState.contextOpen = true;
+          injectionContextState.injector = scanInjector;
+          injectionContextState.calls = calls;
+        }
       }
 
       for (const scanner of InjectionContextBase._scanners) {
         collectScannerCalls(scanner, factory, scanInjector, calls);
       }
 
-      for (const call of calls) target.add(call);
+      // A custom Set.add runs inside the scan. Calls it makes must not
+      // extend the iteration or escape into the caller's dependencies.
+      let remaining = calls.size;
+      for (const call of calls) {
+        target.add(call);
+        if (--remaining === 0) break;
+      }
     } finally {
+      restoreFrame(previous);
       finished = true;
       // Teardown sees the restored caller and releases any scan-only resources.
       if (scratch) {
@@ -224,35 +240,59 @@ abstract class InjectionContextBase {
 
 // Save the actual frame. Matching stack depth alone can't detect a callback
 // that closes the caller's frame and opens another one in its place.
-function runIsolated<T>(
-  callback: () => T,
+function enterFrame(
   injector?: InjectorFn,
   calls?: iInjectionContextFrame["calls"],
-): T {
+): iInjectionContextState {
   const state = injectionContextState;
-  const { stack, contextOpen, injector: previous, calls: records } = state;
-  state.stack = [];
+  const previous = {
+    stack: state.stack,
+    contextOpen: state.contextOpen,
+    injector: state.injector,
+    calls: state.calls,
+  };
+  // Reuse an empty stack. A nonempty stack belongs to the caller.
+  if (state.stack.length) state.stack = [];
   if (calls) {
     state.contextOpen = true;
     state.injector = injector ?? null;
     state.calls = calls;
   }
+  return previous;
+}
+
+function restoreFrame(previous: iInjectionContextState): void {
+  const state = injectionContextState;
+  if (state.stack.length) state.stack.length = 0;
+  state.stack = previous.stack;
+  state.contextOpen = previous.contextOpen;
+  state.injector = previous.injector;
+  state.calls = previous.calls;
+}
+
+function runIsolated<T>(
+  callback: () => T,
+  injector?: InjectorFn,
+  calls?: iInjectionContextFrame["calls"],
+): T {
+  const previous = enterFrame(injector, calls);
   try {
     return callback();
   } finally {
-    state.stack = stack;
-    state.contextOpen = contextOpen;
-    state.injector = previous;
-    state.calls = records;
+    restoreFrame(previous);
   }
 }
 
 /** @internal Only container-owned factories can skip recording runtime calls. */
 export function instantiateProvider<T>(factory: () => T, injector: InjectorFn): T {
   // Keep a normal Set so older bundles can still add their records.
-  const calls: iInjectionContextFrame["calls"] = new Set();
-  calls[RUNTIME_FRAME] = true;
-  return runIsolated(factory, injector, calls);
+  const previous = enterFrame(injector, new Set());
+  injectionContextState.calls[RUNTIME_FRAME] = true;
+  try {
+    return factory();
+  } finally {
+    restoreFrame(previous);
+  }
 }
 
 function collectScannerCalls(

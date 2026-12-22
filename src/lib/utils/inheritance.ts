@@ -180,6 +180,19 @@ function createSubContainerCache<T>(
 
   let cache: iCachedLoad<T> | null = null;
 
+  function observe(attempt: iCachedLoad<T>, result: Promise<T>): void {
+    // Observe the promise subscribers receive. A reentrant placeholder can
+    // reject while adopting an otherwise successful loader result. Consume
+    // success as void so the detached observer never reads the value's then.
+    result.then(
+      () => {},
+      () => {
+        if (cache === attempt) cache = null;
+        if (attempt.child) disposeFailedChild(attempt.child);
+      },
+    );
+  }
+
   const load = (): Promise<T> => {
     if (parent.destroyed) throw InjectionError.destroyed();
     // A consumer can destroy the child through its injector while the parent lives.
@@ -194,8 +207,8 @@ function createSubContainerCache<T>(
         active.resolve = resolve;
         active.reject = reject;
       });
-      // Match the cached rejection policy even if config fails synchronously.
-      shared.catch(() => {});
+      // Evict failures before the first subscriber can retry.
+      observe(active, shared);
       active.pending = new WeakMap().set(load, shared);
       return shared;
     }
@@ -225,15 +238,12 @@ function createSubContainerCache<T>(
       });
     }
 
-    // Clean up the original promise before even a reentrant subscriber can retry.
-    pending.catch(() => {
-      if (cache === attempt) cache = null;
-      disposeFailedChild(subContainer);
-    });
     if (attempt.resolve) {
       attempt.resolve(pending);
       attempt.resolve = undefined;
       attempt.reject = undefined;
+    } else {
+      observe(attempt, pending);
     }
     const shared = attempt.pending?.get(load) ?? pending;
     if (attempt.child) attempt.pending ??= new WeakMap().set(load, shared);

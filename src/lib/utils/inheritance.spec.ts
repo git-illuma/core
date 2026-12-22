@@ -669,6 +669,60 @@ describe("injectEntryAsync", () => {
 });
 
 describe("async injection failure handling (#5 / #29)", () => {
+  it("does not resolve a successful entrypoint again during cache cleanup", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const entrypoint = new NodeToken<object>("entry");
+    let reads = 0;
+    const value = {
+      get then() {
+        reads++;
+        return undefined;
+      },
+    };
+    const load = injectEntryAsync(
+      () => ({ entrypoint, providers: [entrypoint.withValue(value)] }),
+      { injector: parent.get(Injector) },
+    );
+    try {
+      const result = await load();
+      expect(result === value).toBe(true);
+      expect(reads).toBe(1);
+    } finally {
+      parent.destroy();
+    }
+  });
+
+  it("evicts a reentrant promise if adopting the entrypoint fails", async () => {
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const entrypoint = new NodeToken<object>("entry");
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    const fresh = {};
+    let runs = 0;
+    let subscriber: Promise<object> | undefined;
+    const load = injectEntryAsync(
+      () => {
+        if (++runs === 1) subscriber = load();
+        return {
+          entrypoint,
+          providers: [entrypoint.withValue(runs === 1 ? proxy : fresh)],
+        };
+      },
+      { injector: parent.get(Injector) },
+    );
+    try {
+      const pending = load();
+      queueMicrotask(revoke);
+      expect(subscriber).toBe(pending);
+      await expect(pending).rejects.toThrow(TypeError);
+      expect(await load()).toBe(fresh);
+      expect(runs).toBe(2);
+    } finally {
+      parent.destroy();
+    }
+  });
+
   it("shares a cached load even with a synchronous subscriber inside the loader", async () => {
     const parent = new NodeContainer();
     parent.bootstrap();

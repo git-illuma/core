@@ -533,6 +533,11 @@ class RequestHandler {
 
 2. **Don't Create Circular Dependencies**
 
+   With caching enabled, concurrent calls to the same getter share one
+   promise, even when a second call happens inside the loader. A loader
+   that awaits its own getter will wait forever. This also applies to
+   indirect cycles between loaders.
+
    ```typescript
    // ❌ Circular via async injection
    class ServiceA {

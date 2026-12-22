@@ -89,6 +89,46 @@ describe("InjectionContext", () => {
   });
 
   describe("scan", () => {
+    it("keeps injections made by a scanInto collector out of the result", () => {
+      const token = new NodeToken<number>("factory");
+      const reporter = new NodeToken<number>("reporter");
+      const target = new (class extends Set<iInjectionNode<unknown>> {
+        override add(record: iInjectionNode<unknown>): this {
+          if (!this.size) nodeInject(reporter);
+          return super.add(record);
+        }
+      })();
+      InjectionContext.open(() => 1);
+      InjectionContext.scanInto(() => nodeInject(token), target);
+      expect(Array.from(target, (call) => call.token)).toEqual([token]);
+      expect(InjectionContext.closeAndReport().size).toBe(0);
+    });
+
+    it("keeps a throwing scanInto target inside the scan and restores its caller", () => {
+      const token = new NodeToken<number>("caller");
+      const failure = new Error("collector failed");
+      let scanInjector: InjectorFn | null = null;
+      let targetInjector: InjectorFn | null = null;
+      const target = new (class extends Set<iInjectionNode<unknown>> {
+        override add(): this {
+          targetInjector = InjectionContext.injector;
+          InjectionContext.open(() => 88);
+          throw failure;
+        }
+      })();
+      InjectionContext.open(() => 11);
+      expect(() =>
+        InjectionContext.scanInto(() => {
+          scanInjector = InjectionContext.injector;
+          nodeInject(token);
+        }, target),
+      ).toThrow(failure);
+      expect(targetInjector).toBe(scanInjector);
+      expect(nodeInject(token)).toBe(11);
+      expect(InjectionContext.closeAndReport().size).toBe(1);
+      expect(InjectionContext.contextOpen).toBe(false);
+    });
+
     it("preserves cleanup deduplication and unsubscribe during a dry run", () => {
       const cleanup = mock();
       const cancelled = mock();
