@@ -138,9 +138,15 @@ class StorageService {
 }
 ```
 
+The getter returns a promise of the union of the two instance types. This
+also works when the loader returns a different promise in each branch
+without an outer `async`. Keep single and multi tokens in separate getters
+so callers know whether they will receive a single value or an array.
+
 ### Type safety
 
-`injectAsync` provides full type inference:
+For direct selections and dynamic imports, `injectAsync` infers the result from
+the selected token or constructor.
 
 ```typescript
 // Single token - infers Logger
@@ -155,6 +161,16 @@ const plugins = await getPlugins();
 // Constructor - infers MyService
 const getService = injectAsync(async () => MyService);
 const service = await getService();
+```
+
+When wrapping a callback in a manual promise, type the promise with the
+token itself. An annotation on the getter or `injectAsync<T>` alone may no
+longer provide the executor with the right type.
+
+```typescript
+const getPlugins = injectAsync(
+  () => new Promise<typeof PLUGINS>((resolve) => resolve(PLUGINS))
+);
 ```
 
 ### Caching behavior

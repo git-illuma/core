@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { MultiNodeToken, NodeInjectable, NodeToken, nodeInject } from "../api";
 import { NodeContainer } from "../container";
 import { InjectionError } from "../errors";
+import type { Ctor } from "../provider/types";
 import { injectAsync, injectEntryAsync, injectGroupAsync } from "./inheritance";
 
 describe("injectAsync", () => {
@@ -87,11 +88,23 @@ describe("injectAsync", () => {
         if (remote) return load().then((m) => m.Remote);
         return load().then((m) => m.Local);
       });
+    const pickPromise = (remote: boolean) =>
+      injectAsync(() =>
+        remote ? load().then((m) => m.Remote) : load().then((m) => m.Local),
+      );
+    const pickMixed = (remote: boolean) =>
+      injectAsync(() => (remote ? Remote : Promise.resolve(Local)));
     const parent = new NodeContainer();
     parent.bootstrap();
     const getters = parent.produce(() => {
       const local = pick(false);
       const remote = pick(true);
+      const separate = pickPromise(true);
+      const mixed = pickMixed(false);
+      separate satisfies () => Promise<Local | Remote>;
+      mixed satisfies typeof separate;
+      // @ts-expect-error The local branch is possible even for separate promises.
+      separate satisfies () => Promise<Remote>;
       const explicit = injectAsync<Local>(async () => load().then((m) => m.Local));
       const one = injectAsync(async () => await load().then((m) => m.single));
       const many = injectAsync(async () => load().then((m) => m.multi), {
@@ -105,39 +118,84 @@ describe("injectAsync", () => {
       many satisfies () => Promise<number[]>;
       // @ts-expect-error An async loader must still match the requested type.
       injectAsync<number>(async () => load().then((m) => m.single));
-      return { local, remote, explicit, one, many };
+      return { local, remote, separate, mixed, explicit, one, many };
     });
 
     expect(await getters.local()).toBeInstanceOf(Local);
     expect(await getters.remote()).toBeInstanceOf(Remote);
+    expect(await getters.separate()).toBeInstanceOf(Remote);
+    expect(await getters.mixed()).toBeInstanceOf(Local);
     expect(await getters.explicit()).toBeInstanceOf(Local);
     expect(await getters.one()).toBe("ok");
     expect(await getters.many()).toEqual([1]);
     parent.destroy();
   });
 
-  it("contextually types Promise executors that resolve a multi token", async () => {
+  it("rejects loaders whose promise branch changes the result to an array", () => {
+    const single = new NodeToken<string>("one");
+    const tags = new MultiNodeToken<string>("tags");
+    class Service {}
+    const services = new MultiNodeToken<Service>("services");
+    const exposed: Omit<MultiNodeToken<string>, "opts"> = tags;
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    parent.produce(() => {
+      const pick = Math.random() > 0.5;
+      const loadTags = () => new Promise<typeof tags>((r) => r(tags));
+      // @ts-expect-error A promise executor may resolve an array-producing token.
+      injectAsync<string>(() => (pick ? single : new Promise((r) => r(tags))));
+      // @ts-expect-error The async wrapper must preserve both branches.
+      injectAsync<string>(async () => (pick ? single : new Promise((r) => r(tags))));
+      // @ts-expect-error A constructor and a multi token have different result shapes.
+      injectAsync<Service>(() => (pick ? Service : new Promise((r) => r(services))));
+      // @ts-expect-error Omitting options does not make a multi token a number.
+      injectAsync<number>(async () => exposed);
+      // @ts-expect-error A typed promise cannot mix single and multi results either.
+      injectAsync<string>(() => (pick ? single : loadTags()));
+      // @ts-expect-error A catch handler cannot switch to a multi token.
+      injectAsync<string>(() => Promise.resolve(single).catch(loadTags));
+    });
+    parent.destroy();
+  });
+
+  it("preserves constructor loader wrappers and rejecting executors", async () => {
+    function wrap<T>(fn: Parameters<typeof injectAsync<T>>[0]): () => Promise<Ctor<T>> {
+      return async () => await fn();
+    }
+    class Service {}
+    expect(await wrap<Service>(() => Service)()).toBe(Service);
+    const parent = new NodeContainer();
+    parent.bootstrap();
+    const get = parent.produce(() =>
+      injectAsync(() => new Promise((_, reject) => reject(new Error("offline")))),
+    );
+    await expect(get()).rejects.toThrow("offline");
+    parent.destroy();
+  });
+
+  it("resolves explicitly typed Promise executors and checks the token type", async () => {
     const multi = new MultiNodeToken<string>("tags");
     const parent = new NodeContainer();
     parent.bootstrap();
     const getters = parent.produce(() => {
       const opts = { config: [multi.withValue("tag")] };
       const explicit = injectAsync<string>(
-        () => new Promise((resolve) => resolve(multi)),
+        () => new Promise<typeof multi>((resolve) => resolve(multi)),
         opts,
       );
-      const inferred: () => Promise<string[]> = injectAsync(
-        () => new Promise((resolve) => resolve(multi)),
+      const inferred = injectAsync(
+        () => new Promise<typeof multi>((resolve) => resolve(multi)),
         opts,
       );
       const wrapped = injectAsync<string>(
-        async () => new Promise((resolve) => resolve(multi)),
+        async () => new Promise<typeof multi>((resolve) => resolve(multi)),
         opts,
       );
+      inferred satisfies () => Promise<string[]>;
       explicit satisfies typeof inferred;
       wrapped satisfies typeof inferred;
       // @ts-expect-error The resolved token must provide the requested element type.
-      injectAsync<number>(() => new Promise((resolve) => resolve(multi)));
+      injectAsync<number>(() => new Promise<typeof multi>((r) => r(multi)));
       return { explicit, inferred, wrapped };
     });
     expect(await getters.explicit()).toEqual(["tag"]);
